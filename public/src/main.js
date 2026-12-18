@@ -129,3 +129,45 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden)game.pause()
   else if(!dialog.open)game.start()
 })
+// 全屏游玩：原生全屏 + 横屏锁定；iOS 等不支持时降级为沉浸模式 + 提示
+const fsBtn=el('fullscreen'),fsHint=el('fsHint')
+let immersive=false,hintTimer
+const nativeFs=()=>document.fullscreenElement||document.webkitFullscreenElement
+function hint(text){
+  fsHint.textContent=text;fsHint.hidden=false
+  clearTimeout(hintTimer);hintTimer=setTimeout(()=>fsHint.hidden=true,6000)
+}
+function syncFs(){
+  const on=!!nativeFs()||immersive
+  fsBtn.querySelector('use').setAttribute('href',on?'#compress':'#expand')
+  fsBtn.ariaLabel=fsBtn.title=on?'退出全屏':'全屏游玩'
+  document.body.classList.toggle('immersive',immersive)
+  // 尺寸变化后通知 Three.js 重算画布（world.js 监听 resize）
+  requestAnimationFrame(()=>dispatchEvent(new Event('resize')))
+}
+async function enterFs(){
+  const root=document.documentElement
+  const req=root.requestFullscreen||root.webkitRequestFullscreen
+  if(req){
+    try{
+      await Promise.resolve(req.call(root,{navigationUI:'hide'})).catch(()=>req.call(root))
+      try{await screen.orientation?.lock?.('landscape')}catch{}
+      syncFs();return
+    }catch{}
+  }
+  // iOS Safari 等不支持网页全屏：沉浸模式 + 手动横屏提示
+  immersive=true;syncFs()
+  scrollTo(0,1)
+  hint('当前浏览器不支持网页全屏：请将手机横屏游玩；或用浏览器菜单「添加到主屏幕」后打开，效果接近全屏')
+}
+async function exitFs(){
+  immersive=false
+  try{screen.orientation?.unlock?.()}catch{}
+  const exit=document.exitFullscreen||document.webkitExitFullscreen
+  if(nativeFs()&&exit)try{await exit.call(document)}catch{}
+  syncFs()
+}
+fsBtn.onclick=()=>(nativeFs()||immersive)?exitFs():enterFs()
+document.addEventListener('fullscreenchange',syncFs)
+document.addEventListener('webkitfullscreenchange',syncFs)
+addEventListener('orientationchange',()=>setTimeout(syncFs,60))
