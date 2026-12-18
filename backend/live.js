@@ -14,7 +14,7 @@ function broadcast(room,m,skip){
   const packet=JSON.stringify(m)
   for(const c of room)if(c!==skip)send(c,packet)
 }
-export function live(server,store){
+export function live(server,store,onJoin){
   const rooms=new Map(),clients=new Set()
   const wss=new WebSocketServer({server,path:'/live',maxPayload:2048,perMessageDeflate:false,
     verifyClient:({origin,req})=>{
@@ -36,14 +36,17 @@ export function live(server,store){
     c.user={slot,id:randomUUID(),name,look:[0,1,2,3].includes(m.look)?m.look:0,
       pose:[slot%4*1.15-(slot%4>1?4.6:0),0,14.5-Math.floor(slot/4)*1.15,3.14,'idle']}
     room.add(c)
+    try{onJoin?.({name,room:n,ip:c.ip,ua:c.ua})}catch{}
     send(c,{t:'hello',me:c.user.id,room:n,users:Array.from(room,x=>x.user)})
     broadcast(room,{t:'join',user:c.user},c)
     store?.sync(c,send)
   }
-  wss.on('connection',ws=>{
+  wss.on('connection',(ws,req)=>{
     ws.on('error',()=>ws.terminate())
     if(clients.size>=capacity)return ws.close(1013,'Full')
-    const c={ws,alive:true,created:Date.now(),lastChat:0,lastMove:0,queue:0,budget:32,seen:new Map(),version:0}
+    const fwd=req?.headers?.['x-forwarded-for']
+    const ip=((typeof fwd==='string'&&fwd.split(',')[0].trim())||req?.socket?.remoteAddress||'').replace(/^::ffff:/,'').slice(0,64)
+    const c={ws,alive:true,created:Date.now(),lastChat:0,lastMove:0,queue:0,budget:32,seen:new Map(),version:0,ip,ua:req?.headers?.['user-agent']||''}
     clients.add(c)
     ws.on('pong',()=>c.alive=true)
     ws.on('close',()=>{

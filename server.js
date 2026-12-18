@@ -4,12 +4,24 @@ import {createServer} from 'node:http'
 import {createReadStream} from 'node:fs'
 import {stat,readFile} from 'node:fs/promises'
 import {extname} from 'node:path'
+import {timingSafeEqual} from 'node:crypto'
+import {recordVisitor,listVisitors} from './backend/visitors.js'
 
 const mime = {'.js':'text/javascript','.html':'text/html','.css':'text/css','.webp':'image/webp','.ttf':'font/ttf','.svg':'image/svg+xml','.txt':'text/plain'}
 const server = createServer(async (req,res) => {
   const path = req.url.split('?')[0]
   if (!['GET','HEAD'].includes(req.method)) return res.writeHead(405).end()
   if (path === '/healthz') return res.writeHead(200).end('ok')
+  if (path === '/api/visitors') {
+    const adminKey = process.env.ADMIN_KEY || ''
+    const given = new URL(req.url,'http://localhost').searchParams.get('key') || ''
+    const ok = adminKey && given.length === adminKey.length &&
+      timingSafeEqual(Buffer.from(given),Buffer.from(adminKey))
+    if (!ok) return res.writeHead(403,{'Content-Type':'application/json'}).end('{"error":"forbidden"}')
+    const limit = new URL(req.url,'http://localhost').searchParams.get('limit')
+    return res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'})
+      .end(JSON.stringify({visitors:listVisitors(limit)}))
+  }
   if (!/^\/[\w./-]*$/.test(path) || path.includes('..')) return res.writeHead(400).end()
   const file = new URL('./public' + (path === '/' ? '/index.html' : path),import.meta.url)
   let info = await stat(file).catch(()=>null)
@@ -38,7 +50,7 @@ const server = createServer(async (req,res) => {
   res.on('close',()=>stream.destroy())
   stream.on('error',()=>res.destroy()).pipe(res)
 })
-live(server,await community())
+live(server,await community(),recordVisitor)
 server.listen(Number(process.env.PORT || 4180),process.env.HOST || (process.env.RENDER?'0.0.0.0':'127.0.0.1'),()=>{
   console.log('http://'+server.address().address+':'+server.address().port)
 })
