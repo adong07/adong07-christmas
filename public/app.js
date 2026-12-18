@@ -269,7 +269,7 @@ const WIN = { x0: 3.0, x1: 6.2, y0: 2.3, y1: 5.9, cx: 4.6, cy: 4.1 };
 const FIRE = { x: -4.6, z: -6.5 };
 
 const std = (o) => new THREE.MeshStandardMaterial(o);
-const mWall = std({ map: wallTex, roughness: 0.9 });
+const mWall = std({ map: wallTex, bumpMap: wallTex, bumpScale: 0.35, roughness: 0.88 });
 const mWood = std({ color: 0x3b1d0e, roughness: 0.7 });
 const mDarkWood = std({ color: 0x24110a, roughness: 0.8 });
 const mCream = std({ color: 0xe9dcc4, roughness: 0.6 });
@@ -296,7 +296,7 @@ function repTex(t, rx, ry) { const c = t.clone(); c.repeat.set(rx, ry); c.needsU
   const right = wallPiece(-D / 2, D / 2, 0, ROOM.h, mWall); right.rotation.y = -Math.PI / 2; right.position.set(ROOM.x1, ROOM.h / 2, CZ); scene.add(right);
   const front = wallPiece(-W / 2, W / 2, 0, ROOM.h, mWall); front.rotation.y = Math.PI; front.position.set(0, ROOM.h / 2, ROOM.z1); scene.add(front);
   // 地板 / 天花板
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), std({ map: repTex(woodTex, 3, 3), roughness: 0.55 }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), std({ map: repTex(woodTex, 3, 3), bumpMap: repTex(woodTex, 3, 3), bumpScale: 0.5, roughness: 0.42 }));
   floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, CZ); scene.add(floor);
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), std({ color: 0x2a160c, roughness: 0.9 }));
   ceil.rotation.x = Math.PI / 2; ceil.position.set(0, ROOM.h, CZ); scene.add(ceil);
@@ -318,7 +318,7 @@ function repTex(t, rx, ry) { const c = t.clone(); c.repeat.set(rx, ry); c.needsU
 })();
 
 /* ---------------- 壁炉 ---------------- */
-const brick = std({ map: brickTex, roughness: 0.95 });
+const brick = std({ map: brickTex, bumpMap: brickTex, bumpScale: 0.7, roughness: 0.95 });
 const fireGroup = new THREE.Group(); fireGroup.position.set(FIRE.x, 0, 0); scene.add(fireGroup);
 box(0.8, 1.8, 1.0, brick, -1.5, 0.9, -6.5, fireGroup);
 box(0.8, 1.8, 1.0, brick, 1.5, 0.9, -6.5, fireGroup);
@@ -390,14 +390,16 @@ const candleFlames = [];
   glass.position.set(WIN.cx, WIN.cy, z - 0.08); glass.renderOrder = 5; scene.add(glass);
   // 窗帘
   [[WIN.x0 - 0.55, 1], [WIN.x1 + 0.55, -1]].forEach(([x, s]) => {
-    const c = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 5.6, 1, 1), std({ map: curtainTex, roughness: 0.95, side: THREE.DoubleSide }));
+    const cGeo = new THREE.PlaneGeometry(1.3, 5.6, 28, 1);
+    { const cp = cGeo.attributes.position; for (let vi = 0; vi < cp.count; vi++) { const vx = cp.getX(vi), vy = cp.getY(vi); cp.setZ(vi, Math.sin(vx * 16) * 0.055 * (0.55 + 0.45 * (2.8 - vy) / 5.6)); } cGeo.computeVertexNormals(); }
+    const c = new THREE.Mesh(cGeo, std({ map: curtainTex, roughness: 0.95, side: THREE.DoubleSide }));
     c.position.set(x, 4.3, z + 0.3); scene.add(c);
     const tie = box(0.2, 0.12, 0.12, mGold, x + 0.15 * s, 3.1, z + 0.38);
   });
   const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, w + 3, 12), mGold); rod.rotation.z = Math.PI / 2; rod.position.set(WIN.cx, 7.15, z + 0.35); scene.add(rod);
   const val = new THREE.Mesh(new THREE.PlaneGeometry(w + 2.8, 0.6), std({ map: curtainTex, roughness: 0.95 })); val.position.set(WIN.cx, 6.85, z + 0.4); scene.add(val);
   // 窗外
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(120, 60), new THREE.MeshBasicMaterial({ map: skyTex })); sky.position.set(0, 15, -45); scene.add(sky);
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(120, 60), new THREE.MeshBasicMaterial({ map: skyTex, fog: false })); sky.position.set(0, 15, -45); scene.add(sky);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 40), new THREE.MeshBasicMaterial({ color: 0x7d8bb0 }));
   ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0, -27.2); scene.add(ground);
   const pineMat = new THREE.MeshBasicMaterial({ color: 0x07131e }), capMat = new THREE.MeshBasicMaterial({ color: 0x2d3f5e });
@@ -490,6 +492,278 @@ const candleFlames = [];
   });
   scene.add(pb.build(glowMat()));
 })();
+
+
+/* =====================================================================
+ *  真实场景层 (GPT-6.3 方案: 接触阴影/AO/线脚/家具/窗外景深)
+ * ===================================================================== */
+scene.fog = new THREE.Fog(0x101a33, 20, 75);
+const shadowTex = canvasTex(128, 128, (g) => {
+  const r = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+  r.addColorStop(0, 'rgba(0,0,0,.85)'); r.addColorStop(0.55, 'rgba(0,0,0,.45)'); r.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+});
+function contactShadow(x, z, w, d, op = 0.5) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: op, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.set(x, 0.02, z); m.renderOrder = 1; scene.add(m); return m;
+}
+contactShadow(0, 0, 6.4, 6.4, 0.55);            // 树底
+contactShadow(-6.6, -2.3, 2.6, 2.4, 0.5);       // 扶手椅
+contactShadow(-7.9, -3.8, 1.3, 1.3, 0.45);      // 小桌
+contactShadow(FIRE.x, -6.0, 5.4, 2.4, 0.5);     // 壁炉
+contactShadow(-7.6, -6.0, 1.8, 1.4, 0.45);      // 木柴堆
+contactShadow(7.6, 2.5, 3.4, 2.2, 0.5);         // 沙发(下方新增)
+contactShadow(8.2, -3.5, 1.6, 3.6, 0.45);       // 书架
+// 墙角/踢脚 AO 暗带(烘焙感)
+(function aoStrips() {
+  const grad = canvasTex(64, 64, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(0,0,0,.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  const mat = new THREE.MeshBasicMaterial({ map: grad, transparent: true, depthWrite: false });
+  const W = ROOM.x1 - ROOM.x0, D = ROOM.z1 - ROOM.z0, CZ = (ROOM.z0 + ROOM.z1) / 2;
+  const mk = (w, x, y, z, ry, rx = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.85), mat); m.position.set(x, y, z); m.rotation.y = ry; m.rotation.x = rx; m.renderOrder = 2; scene.add(m); };
+  mk(W, 0, 0.42, ROOM.z0 + 0.06, 0); mk(W, 0, 0.42, ROOM.z1 - 0.06, Math.PI);
+  mk(D, ROOM.x0 + 0.06, 0.42, CZ, Math.PI / 2); mk(D, ROOM.x1 - 0.06, 0.42, CZ, -Math.PI / 2);
+})();
+// 踢脚线 + 叠级顶线 + 墙角柱
+(function trim() {
+  const W = ROOM.x1 - ROOM.x0, D = ROOM.z1 - ROOM.z0, CZ = (ROOM.z0 + ROOM.z1) / 2;
+  const mSkirt = std({ color: 0xe3d3b8, roughness: 0.55 });
+  box(W, 0.22, 0.06, mSkirt, 0, 0.11, ROOM.z0 + 0.04); box(W, 0.22, 0.06, mSkirt, 0, 0.11, ROOM.z1 - 0.04);
+  box(0.06, 0.22, D, mSkirt, ROOM.x0 + 0.04, 0.11, CZ); box(0.06, 0.22, D, mSkirt, ROOM.x1 - 0.04, 0.11, CZ);
+  [[0.34, 0.1], [0.22, 0.2], [0.12, 0.3]].forEach(([h, dep], i) => {
+    const y = ROOM.h - 0.42 + i * 0.15;
+    box(W, h * 0.5, dep, mCream, 0, y, ROOM.z0 + dep / 2); box(W, h * 0.5, dep, mCream, 0, y, ROOM.z1 - dep / 2);
+    box(dep, h * 0.5, D, mCream, ROOM.x0 + dep / 2, y, CZ); box(dep, h * 0.5, D, mCream, ROOM.x1 - dep / 2, y, CZ);
+  });
+  [[ROOM.x0 + 0.14, ROOM.z0 + 0.14], [ROOM.x1 - 0.14, ROOM.z0 + 0.14], [ROOM.x0 + 0.14, ROOM.z1 - 0.14], [ROOM.x1 - 0.14, ROOM.z1 - 0.14]]
+    .forEach(([x, z]) => { box(0.28, ROOM.h, 0.28, mDarkWood, x, ROOM.h / 2, z); box(0.4, 0.3, 0.4, mWood, x, ROOM.h - 0.55, z); box(0.4, 0.3, 0.4, mWood, x, 0.35, z); });
+})();
+// 前门细节: 门套/六格门板/黄铜把手/门上花环
+(function doorDetail() {
+  const z = ROOM.z1;
+  box(0.22, 3.5, 0.18, mCream, -1.02, 1.75, z - 0.08); box(0.22, 3.5, 0.18, mCream, 1.02, 1.75, z - 0.08);
+  box(2.26, 0.24, 0.18, mCream, 0, 3.42, z - 0.08);
+  const mPanel = std({ color: 0x4a2210, roughness: 0.6 });
+  [-0.42, 0.42].forEach((x) => [2.55, 1.65, 0.75].forEach((y) => { box(0.62, 0.72, 0.05, mPanel, x, y, z - 0.15); box(0.5, 0.6, 0.03, mWood, x, y, z - 0.18); }));
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), mGold); knob.position.set(0.68, 1.5, z - 0.24); scene.add(knob);
+  box(0.16, 0.34, 0.04, mGold, 0.68, 1.5, z - 0.15);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.11, 10, 28), std({ color: 0x1d4a2a, roughness: 1 }));
+  ring.position.set(0, 2.6, z - 0.24); scene.add(ring);
+  for (let i = 0; i < 14; i++) { const a = i / 14 * TAU; const b = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), std({ color: 0xc0161c, roughness: 0.35 })); b.position.set(Math.cos(a) * 0.34, 2.6 + Math.sin(a) * 0.34, z - 0.33); scene.add(b); }
+})();
+// 窗户细节: 进深窗洞/多格窗棂/窗台托架/窗帘褶皱
+(function windowDetail() {
+  const z = ROOM.z0, w = WIN.x1 - WIN.x0, h = WIN.y1 - WIN.y0;
+  box(0.1, h, 0.55, mCream, WIN.x0 + 0.05, WIN.cy, z - 0.22); box(0.1, h, 0.55, mCream, WIN.x1 - 0.05, WIN.cy, z - 0.22);
+  box(w, 0.1, 0.55, mCream, WIN.cx, WIN.y1 - 0.05, z - 0.22);
+  [WIN.x0 + w / 4, WIN.x0 + w * 3 / 4].forEach((x) => box(0.055, h, 0.06, mCream, x, WIN.cy, z - 0.12));
+  [WIN.y0 + h / 4, WIN.y0 + h * 3 / 4].forEach((y) => box(w, 0.055, 0.06, mCream, WIN.cx, y, z - 0.12));
+  [-1.3, 0, 1.3].forEach((dx) => box(0.14, 0.3, 0.4, mWood, WIN.cx + dx, WIN.y0 - 0.27, z + 0.18));
+  // 窗台小盆栽+蜡烛
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.22, 12), std({ color: 0xa84a2a, roughness: 0.8 }));
+  pot.position.set(WIN.x0 + 0.45, WIN.y0 + 0.12, z + 0.15); scene.add(pot);
+  const plant = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.55, 10), std({ color: 0x1e5a30, roughness: 1 }));
+  plant.position.set(WIN.x0 + 0.45, WIN.y0 + 0.5, z + 0.15); scene.add(plant);
+})();
+// 壁炉结构: 烟囱墙/拱形砖边/铸铁栅栏/炉台石板/搁板托架/灰烬
+(function fireplaceDetail() {
+  const g = fireGroup;
+  const chimney = box(3.2, ROOM.h - 3.0, 0.75, brick, 0, (ROOM.h + 3.0) / 2, -6.62, g);
+  chimney.material = std({ map: repTex(brickTex, 2, 2), roughness: 0.95, bumpMap: brickTex, bumpScale: 0.6 });
+  for (let i = 0; i < 9; i++) { const a = Math.PI * (i / 8); const b = box(0.34, 0.22, 0.18, brick, Math.cos(a) * 1.28, 1.78 + Math.sin(a) * 0.42, -5.95, g); b.rotation.z = a - Math.PI / 2; }
+  const iron = std({ color: 0x1a1a1c, roughness: 0.45, metalness: 0.85 });
+  for (let i = 0; i < 7; i++) { const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.85, 8), iron); bar.position.set(-0.75 + i * 0.25, 0.45, -5.92); g.add(bar); }
+  [0.14, 0.82].forEach((y) => { const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.7, 8), iron); rail.rotation.z = Math.PI / 2; rail.position.set(0, y, -5.92); g.add(rail); });
+  [-1.8, 1.8].forEach((x) => box(0.22, 0.42, 0.9, mDarkWood, x, 2.82, -6.42, g));
+  const ash = new THREE.Mesh(new THREE.CircleGeometry(0.85, 24), std({ color: 0x5a534c, roughness: 1 }));
+  ash.rotation.x = -Math.PI / 2; ash.scale.set(1.25, 0.55, 1); ash.position.set(0, 0.14, -6.45); g.add(ash);
+  for (let i = 0; i < 4; i++) box(1.05, 0.035, 1.6, std({ color: i % 2 ? 0x4a4440 : 0x3d3835, roughness: 0.65 }), -1.62 + i * 1.08, 0.135, -6.12, g);
+  // 壁炉工具架
+  const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.05, 8), iron); stand.position.set(2.35, 0.52, -5.9); g.add(stand);
+  [-0.12, 0, 0.12].forEach((dx, i) => { const tool = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.9, 8), iron); tool.position.set(2.35 + dx, 0.48, -5.82); tool.rotation.z = dx * 1.4; g.add(tool); });
+})();
+// 书架(右墙)+书本 InstancedMesh
+(function bookshelf() {
+  const g = new THREE.Group(); g.position.set(8.55, 0, -3.5); g.rotation.y = -Math.PI / 2; scene.add(g);
+  box(3.2, 4.6, 0.12, mDarkWood, 0, 2.3, -0.28, g);
+  box(0.14, 4.6, 0.65, mWood, -1.58, 2.3, 0, g); box(0.14, 4.6, 0.65, mWood, 1.58, 2.3, 0, g);
+  box(3.3, 0.16, 0.72, mWood, 0, 4.66, 0, g); box(3.3, 0.3, 0.72, mWood, 0, 0.15, 0, g);
+  const shelves = [0.32, 1.18, 2.04, 2.9, 3.76];
+  shelves.forEach((y) => box(3.05, 0.08, 0.6, mWood, 0, y, 0, g));
+  const bookGeo = new THREE.BoxGeometry(1, 1, 1);
+  const bookMat = std({ roughness: 0.85 });
+  const books = new THREE.InstancedMesh(bookGeo, bookMat, 110);
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
+  let idx = 0;
+  shelves.forEach((sy) => {
+    let x = -1.42;
+    while (x < 1.35 && idx < 110) {
+      if (Math.random() < 0.12) { x += rand(0.15, 0.4); continue; }
+      const bw = rand(0.05, 0.1), bh = rand(0.5, 0.74), bd = rand(0.34, 0.46);
+      e.set(0, 0, Math.random() < 0.06 ? rand(-0.12, 0.12) : 0); q.setFromEuler(e);
+      mtx.compose(new THREE.Vector3(x + bw / 2, sy + 0.04 + bh / 2, rand(-0.04, 0.04)), q, new THREE.Vector3(bw, bh, bd));
+      books.setMatrixAt(idx, mtx);
+      books.setColorAt(idx, col.setHSL(rand(0, 1), rand(0.35, 0.65), rand(0.18, 0.4)));
+      idx++; x += bw + 0.012;
+    }
+  });
+  books.count = idx; g.add(books);
+})();
+// 沙发(右侧)+抱枕+毯子
+(function sofa() {
+  const g = new THREE.Group(); g.position.set(7.55, 0, 2.5); g.rotation.y = -Math.PI / 2; scene.add(g);
+  const fab = std({ color: 0x2e4a3a, roughness: 0.98 });
+  const fab2 = std({ color: 0x36543f, roughness: 0.98 });
+  box(3.4, 0.75, 1.45, fab, 0, 0.55, 0, g);
+  box(3.4, 1.25, 0.35, fab, 0, 1.25, -0.58, g);
+  [-1.62, 1.62].forEach((x) => { box(0.42, 0.95, 1.5, fab, x, 0.95, 0, g); const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 1.5, 14), fab2); roll.rotation.x = Math.PI / 2; roll.position.set(x, 1.45, 0); g.add(roll); });
+  [-0.78, 0.78].forEach((x) => { box(1.42, 0.28, 1.15, fab2, x, 1.0, 0.08, g); const back = box(1.42, 0.85, 0.24, fab2, x, 1.55, -0.38, g); back.rotation.x = -0.14; });
+  [[-1.15, 0xb3262b, 0.2], [1.2, 0xd4a24a, -0.18]].forEach(([x, c, r]) => { const p = box(0.62, 0.62, 0.2, std({ color: c, roughness: 1 }), x, 1.42, -0.18, g); p.rotation.z = r; p.rotation.x = -0.2; });
+  const throw_ = box(0.95, 0.07, 1.25, std({ color: 0x9b1e22, roughness: 1 }), -0.85, 1.18, 0.18, g); throw_.rotation.y = 0.12;
+  [[-1.5, -0.6], [1.5, -0.6], [-1.5, 0.6], [1.5, 0.6]].forEach(([x, z]) => box(0.11, 0.2, 0.11, mDarkWood, x, 0.1, z, g));
+})();
+// 落地灯(椅旁)+吊灯
+const lampBulbs = [];
+(function lamps() {
+  const g = new THREE.Group(); g.position.set(-7.85, 0, -1.15); scene.add(g);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 0.08, 20), mGold); base.position.y = 0.04; g.add(base);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.5, 10), mGold); pole.position.y = 1.3; g.add(pole);
+  const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.48, 0.62, 24, 1, true),
+    std({ color: 0xf3dfba, roughness: 0.9, emissive: 0xffb45e, emissiveIntensity: 0.85, side: THREE.DoubleSide }));
+  shade.position.y = 2.72; g.add(shade);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc478, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 }));
+  glow.scale.set(1.7, 1.7, 1); glow.position.y = 2.7; g.add(glow); lampBulbs.push(glow);
+  contactShadow(-7.85, -1.15, 1.1, 1.1, 0.4);
+  // 吊灯
+  const ch = new THREE.Group(); ch.position.set(0, ROOM.h, 1.2); scene.add(ch);
+  const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.15, 8), mGold); chain.position.y = -0.57; ch.add(chain);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.055, 10, 40), mGold); ring.rotation.x = Math.PI / 2; ring.position.y = -1.35; ch.add(ring);
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.04, 10, 32), mGold); ring2.rotation.x = Math.PI / 2; ring2.position.y = -1.02; ch.add(ring2);
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * TAU, x = Math.cos(a) * 1.05, z = Math.sin(a) * 1.05;
+    const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 10), std({ color: 0xf5ecd8, emissive: 0x553311, emissiveIntensity: 0.5 }));
+    candle.position.set(x, -1.16, z); ch.add(candle);
+    const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffb45e, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.75 }));
+    f.scale.set(0.34, 0.44, 1); f.position.set(x, -0.94, z); ch.add(f); lampBulbs.push(f);
+    const drop = new THREE.Mesh(new THREE.OctahedronGeometry(0.05), std({ color: 0xdfe8ff, roughness: 0.15, metalness: 0.4 }));
+    drop.position.set(Math.cos(a + 0.39) * 1.05, -1.52, Math.sin(a + 0.39) * 1.05); ch.add(drop);
+  }
+})();
+// 墙面风景画(双层框)
+(function paintings() {
+  const art = (seedHue) => textTex(512, 384, (g, w, h) => {
+    const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#1a2a52'); sky.addColorStop(0.62, '#7a5a6a'); sky.addColorStop(0.75, '#e8b478'); sky.addColorStop(1, '#f4e8d8');
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#fff2cf'; g.beginPath(); g.arc(w * (0.3 + seedHue), h * 0.34, 34, 0, TAU); g.fill();
+    g.fillStyle = '#2c3a5e'; g.beginPath(); g.moveTo(0, h * 0.72);
+    for (let x = 0; x <= w; x += 32) g.lineTo(x, h * 0.72 - Math.abs(Math.sin(x * 0.012 + seedHue * 9)) * 95);
+    g.lineTo(w, h); g.lineTo(0, h); g.fill();
+    g.fillStyle = '#e9eef8'; g.beginPath(); g.moveTo(0, h * 0.86);
+    for (let x = 0; x <= w; x += 32) g.lineTo(x, h * 0.86 + Math.sin(x * 0.02 + seedHue * 5) * 12);
+    g.lineTo(w, h); g.lineTo(0, h); g.fill();
+    g.fillStyle = '#12243a';
+    for (let i = 0; i < 16; i++) { const x = (i * 67 + seedHue * 300) % w, y = h * 0.84 + (i % 4) * 9, s = 16 + (i % 5) * 6; g.beginPath(); g.moveTo(x, y - s * 2); g.lineTo(x - s * 0.55, y); g.lineTo(x + s * 0.55, y); g.fill(); }
+  });
+  const mk = (x, y, z, ry, w, h, seed) => {
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; scene.add(g);
+    box(w + 0.22, h + 0.22, 0.09, mGold, 0, 0, 0, g);
+    box(w + 0.1, h + 0.1, 0.11, mDarkWood, 0, 0, 0.01, g);
+    const cv = new THREE.Mesh(new THREE.PlaneGeometry(w, h), std({ map: art(seed), roughness: 0.85 })); cv.position.z = 0.075; g.add(cv);
+  };
+  mk(ROOM.x0 + 0.09, 5.1, 5.6, Math.PI / 2, 2.3, 1.7, 0.2);
+  mk(ROOM.x1 - 0.09, 5.3, 2.5, -Math.PI / 2, 2.6, 1.9, 0.55);
+  mk(-1.2, 5.6, ROOM.z0 + 0.09, 0, 2.2, 1.6, 0.8);
+})();
+// 树裙+树座
+(function treeBase() {
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 2.15, 0.16, 40), std({ color: 0x8e1620, roughness: 1 }));
+  skirt.position.y = 0.09; scene.add(skirt);
+  const trimRing = new THREE.Mesh(new THREE.TorusGeometry(2.12, 0.045, 8, 48), mGold);
+  trimRing.rotation.x = Math.PI / 2; trimRing.position.y = 0.05; scene.add(trimRing);
+  const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 0.42, 20), std({ color: 0x6e1420, roughness: 0.45, metalness: 0.35 }));
+  stand.position.y = 0.3; scene.add(stand);
+})();
+/* ---------------- 窗外真实化: 起伏雪地/远山/邻居屋/松林层次 ---------------- */
+(function outsideRealism() {
+  // 起伏雪地(覆盖原平面)
+  const geo = new THREE.PlaneGeometry(130, 55, 56, 24);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i);
+    const d = Math.hypot(x - WIN.cx, y + 20);
+    pos.setZ(i, (Math.sin(x * 0.16) * Math.cos(y * 0.21) * 0.55 + Math.sin(x * 0.045 + 2) * 1.1) * clamp((d - 6) / 16, 0, 1));
+  }
+  geo.computeVertexNormals();
+  const snow = new THREE.Mesh(geo, std({ color: 0xaebadb, roughness: 0.92 }));
+  snow.rotation.x = -Math.PI / 2; snow.position.set(0, -0.04, -34); scene.add(snow);
+  // 远山两层
+  const ridge = (z, baseY, amp, color, seed) => {
+    const shape = new THREE.Shape(); shape.moveTo(-70, 0);
+    for (let x = -70; x <= 70; x += 4) shape.lineTo(x, baseY + Math.abs(Math.sin(x * 0.055 + seed)) * amp + Math.sin(x * 0.21 + seed) * amp * 0.22);
+    shape.lineTo(70, 0); shape.closePath();
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color }));
+    m.position.set(0, 0, z); scene.add(m);
+    const capShape = new THREE.Shape(); capShape.moveTo(-70, 0);
+    for (let x = -70; x <= 70; x += 4) { const y = baseY + Math.abs(Math.sin(x * 0.055 + seed)) * amp + Math.sin(x * 0.21 + seed) * amp * 0.22; capShape.lineTo(x, y); capShape.lineTo(x + 2, y - amp * 0.16); }
+    capShape.lineTo(70, 0); capShape.closePath();
+    const cap = new THREE.Mesh(new THREE.ShapeGeometry(capShape), new THREE.MeshBasicMaterial({ color: 0xc9d4ee, transparent: true, opacity: 0.5 }));
+    cap.position.set(0, 0.15, z + 0.1); scene.add(cap);
+  };
+  ridge(-62, 7, 11, 0x1d2c52, 1.7);
+  ridge(-48, 4.5, 7.5, 0x273a68, 4.2);
+  // 邻居房屋: 墙体/雪屋顶/暖窗/烟囱
+  const house = (x, z, s, wallCol, ry) => {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ry; g.scale.setScalar(s); scene.add(g);
+    const wall = std({ color: wallCol, roughness: 0.9 });
+    box(4.4, 2.9, 3.6, wall, 0, 1.45, 0, g);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.55, 1.9, 4), std({ color: 0x4a2c20, roughness: 0.9 }));
+    roof.rotation.y = Math.PI / 4; roof.scale.set(1.12, 1, 0.92); roof.position.y = 3.85; g.add(roof);
+    const snowRoof = new THREE.Mesh(new THREE.ConeGeometry(3.62, 1.95, 4), std({ color: 0xe6edfb, roughness: 0.95 }));
+    snowRoof.rotation.y = Math.PI / 4; snowRoof.scale.set(1.12, 0.92, 0.92); snowRoof.position.y = 4.02; g.add(snowRoof);
+    box(0.55, 1.5, 0.55, brick, 1.35, 4.35, -0.5, g);
+    box(0.75, 0.16, 0.75, std({ color: 0xe6edfb, roughness: 1 }), 1.35, 5.14, -0.5, g);
+    const winMat = new THREE.MeshBasicMaterial({ color: 0xffc46a });
+    [[-1.25, 1.75], [1.25, 1.75], [-1.25, 0.95]].forEach(([wx, wy]) => {
+      const wm = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.9), winMat); wm.position.set(wx, wy, 1.82); g.add(wm);
+      box(0.8, 0.07, 0.06, mCream, wx, wy, 1.85, g); box(0.07, 0.98, 0.06, mCream, wx, wy, 1.85, g);
+      const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffa64d, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.4 }));
+      gl.scale.set(1.9, 1.9, 1); gl.position.set(wx, wy, 2.0); g.add(gl);
+    });
+    box(0.95, 1.9, 0.1, std({ color: 0x5a2c14, roughness: 0.7 }), 0.75, 0.95, 1.82, g);
+    const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.09, 8, 20), std({ color: 0x1d4a2a, roughness: 1 }));
+    wreath.position.set(0.75, 1.45, 1.92); g.add(wreath);
+    // 烟囱烟雾
+    for (let i = 0; i < 5; i++) {
+      const sm = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xb9c4da, transparent: true, opacity: 0.16 - i * 0.02, depthWrite: false }));
+      sm.scale.set(0.7 + i * 0.45, 0.7 + i * 0.45, 1); sm.position.set(1.35 + i * 0.34, 5.5 + i * 0.62, -0.5); g.add(sm);
+    }
+  };
+  house(-7.5, -26, 1.05, 0x7a4a3a, 0.32);
+  house(13.5, -31, 1.25, 0x5e4a5e, -0.28);
+  house(3.5, -40, 1.5, 0x4a5a72, 0.12);
+  // 松林层次: InstancedMesh 三层锥+雪帽
+  const N = lowEnd ? 42 : 84;
+  const trunkI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.13, 0.9, 7), std({ color: 0x3a2415, roughness: 1 }), N);
+  const coneI = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 9), std({ color: 0x14301f, roughness: 1 }), N * 3);
+  const capI = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 9), std({ color: 0xdde7f8, roughness: 0.95 }), N);
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
+  for (let i = 0; i < N; i++) {
+    let x = rand(-26, 34), z = rand(-13, -44);
+    if (Math.abs(x - WIN.cx) < 4.5 && z > -20) x += x < WIN.cx ? -6 : 6; // 不挡窗
+    const s = rand(0.9, 2.3) * (1 + (-z - 13) / 60);
+    mtx.compose(new THREE.Vector3(x, 0.45 * s, z), q, new THREE.Vector3(s, s, s)); trunkI.setMatrixAt(i, mtx);
+    [[1.15, 2.1, 1.55], [0.88, 1.8, 2.65], [0.58, 1.5, 3.7]].forEach(([r, h, y], k) => {
+      mtx.compose(new THREE.Vector3(x, y * s, z), q, new THREE.Vector3(r * s, h * s, r * s));
+      coneI.setMatrixAt(i * 3 + k, mtx);
+      coneI.setColorAt(i * 3 + k, col.setHSL(rand(0.32, 0.4), rand(0.4, 0.6), rand(0.07, 0.14)));
+    });
+    mtx.compose(new THREE.Vector3(x, 4.32 * s, z), q, new THREE.Vector3(0.3 * s, 0.62 * s, 0.3 * s)); capI.setMatrixAt(i, mtx);
+  }
+  scene.add(trunkI, coneI, capI);
+  // 雪地暖光反射(窗前)
+  const spill = new THREE.Mesh(new THREE.PlaneGeometry(7, 6), new THREE.MeshBasicMaterial({ map: shadowTex, color: 0xff9a3d, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false }));
+  spill.rotation.x = -Math.PI / 2; spill.position.set(WIN.cx, 0.06, -10.5); scene.add(spill);
+})();
+
 
 /* ---------------- 灯光 ---------------- */
 scene.add(new THREE.HemisphereLight(0xffd2a0, 0x2a1208, 0.55));
