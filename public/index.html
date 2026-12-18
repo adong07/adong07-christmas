@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>阿东的圣诞屋 🎄</title>
+<meta name="description" content="阿东的圣诞屋 —— 推门进来，把你的照片挂在粒子圣诞树上，在树下放一份礼物。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============ 3D 房间 ============ -->
+<canvas id="scene"></canvas>
+<div id="vignette"></div>
+<div id="redVignette"></div>
+<div id="fx"></div>          <!-- 表情 / 雪球 / 礼花 -->
+<div id="danmaku"></div>     <!-- 祝福弹幕 -->
+<div id="tooltip"></div>
+
+<!-- ============ 房间 UI ============ -->
+<div id="ui" class="hidden">
+  <header class="topbar">
+    <div class="brand">
+      <h1>阿东的圣诞屋</h1>
+      <div class="meta">
+        <span><i class="dot"></i>在线 <b id="online">1</b></span>
+        <span id="countdown"></span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="btnMusic" title="音乐">🎵</button>
+      <button class="icon-btn" id="btnSound" title="炉火声">🔥</button>
+      <button class="icon-btn" id="btnLights" title="切换灯光">💡</button>
+      <button class="icon-btn" id="btnSnow" title="室内魔法雪">❄️</button>
+      <button class="icon-btn" id="btnBook" title="留言簿">📜</button>
+      <button class="icon-btn" id="btnFull" title="全屏">⛶</button>
+    </div>
+  </header>
+
+  <div class="hint" id="hint">拖动旋转视角 · 滚轮/双指缩放 · 点击照片、礼物、星星、圣诞树试试</div>
+
+  <nav class="dock">
+    <button class="dock-btn primary" id="btnPhoto"><span>📷</span>挂照片</button>
+    <button class="dock-btn primary" id="btnGift"><span>🎁</span>放礼物</button>
+    <button class="dock-btn" id="btnWish"><span>💌</span>写祝福</button>
+    <button class="dock-btn" id="btnFirework"><span>🎆</span>放烟花</button>
+    <button class="dock-btn" id="btnSnowball"><span>⚪</span>扔雪球</button>
+    <div class="reactions" id="reactions">
+      <button>❤️</button><button>🎄</button><button>⛄</button><button>✨</button><button>🔔</button><button>🦌</button><button>🍪</button><button>😱</button>
+    </div>
+  </nav>
+</div>
+
+<!-- ============ 入口：雪夜小屋 ============ -->
+<div id="intro">
+  <canvas id="introSnow"></canvas>
+  <div class="moon"></div>
+  <div class="pines">
+    <div class="pine p1"></div><div class="pine p2"></div><div class="pine p3"></div>
+    <div class="pine p4"></div><div class="pine p5"></div>
+    <div class="peek-eyes"><i></i><i></i></div>
+  </div>
+  <div class="cabin-wrap" id="cabinWrap">
+    <div class="cabin">
+      <div class="chimney"><div class="smoke s1"></div><div class="smoke s2"></div><div class="smoke s3"></div></div>
+      <div class="roof"><div class="roof-snow"></div></div>
+      <div class="lights-row"></div>
+      <div class="wall">
+        <div class="win wl"><i></i></div>
+        <div class="win wr"><i></i></div>
+        <div class="door-frame">
+          <div class="door" id="door">
+            <div class="wreath"></div>
+            <div class="knob"></div>
+          </div>
+          <div class="door-inside"></div>
+        </div>
+      </div>
+      <div class="signboard">阿东的圣诞屋</div>
+    </div>
+  </div>
+  <div class="ground"></div>
+  <div class="intro-text">
+    <p class="intro-sub">外面好冷，进来暖和一下吧</p>
+    <button id="enterBtn">推门进去 🚪</button>
+    <p class="intro-loading" id="introLoading">炉火正在点燃…</p>
+  </div>
+</div>
+
+<!-- ============ 弹窗 ============ -->
+<div class="modal-mask hidden" id="mask"></div>
+
+<div class="modal hidden" id="mPhoto">
+  <button class="close">×</button>
+  <h2>📷 把照片挂到圣诞树上</h2>
+  <label class="drop" id="drop">
+    <input type="file" id="photoFile" accept="image/*" hidden>
+    <img id="photoPreview" alt="">
+    <span id="dropText">点击选择一张照片<br><small>会自动压缩，挂在树上所有人都能看到</small></span>
+  </label>
+  <input type="text" id="photoName" maxlength="20" placeholder="你的名字（选填）">
+  <input type="text" id="photoCaption" maxlength="80" placeholder="想说的话（选填）">
+  <div class="row frames">
+    <span>相框：</span>
+    <label><input type="radio" name="frame" value="gold" checked><i style="background:#e8b64c"></i></label>
+    <label><input type="radio" name="frame" value="red"><i style="background:#c0392b"></i></label>
+    <label><input type="radio" name="frame" value="green"><i style="background:#1e8449"></i></label>
+    <label><input type="radio" name="frame" value="silver"><i style="background:#d5d8dc"></i></label>
+  </div>
+  <button class="btn" id="photoSubmit">挂上去 ✨</button>
+</div>
+
+<div class="modal hidden" id="mGift">
+  <button class="close">×</button>
+  <h2>🎁 在树下放一份礼物</h2>
+  <div class="row two">
+    <input type="text" id="giftFrom" maxlength="20" placeholder="来自（你的名字）">
+    <input type="text" id="giftTo" maxlength="20" placeholder="送给（默认：所有人）">
+  </div>
+  <textarea id="giftMsg" maxlength="200" rows="3" placeholder="礼物里藏一句话…（必填）"></textarea>
+  <div class="row">
+    <span>里面装：</span>
+    <div class="pick" id="giftEmoji">
+      <button class="on">🎁</button><button>🧸</button><button>🍫</button><button>🧣</button><button>🍪</button><button>💍</button><button>🎮</button><button>📚</button><button>🌹</button><button>🍎</button><button>💌</button><button>🐱</button>
+    </div>
+  </div>
+  <div class="row">
+    <span>包装纸：</span>
+    <div class="pick colors" id="giftColor">
+      <button class="on" data-c="#c0392b" style="background:#c0392b"></button>
+      <button data-c="#1e8449" style="background:#1e8449"></button>
+      <button data-c="#2e86c1" style="background:#2e86c1"></button>
+      <button data-c="#8e44ad" style="background:#8e44ad"></button>
+      <button data-c="#f5f0e1" style="background:#f5f0e1"></button>
+      <button data-c="#d4a017" style="background:#d4a017"></button>
+      <button data-c="#e75480" style="background:#e75480"></button>
+    </div>
+  </div>
+  <div class="row">
+    <span>丝带：</span>
+    <div class="pick colors" id="giftRibbon">
+      <button class="on" data-c="#f1c40f" style="background:#f1c40f"></button>
+      <button data-c="#ffffff" style="background:#ffffff"></button>
+      <button data-c="#e74c3c" style="background:#e74c3c"></button>
+      <button data-c="#27ae60" style="background:#27ae60"></button>
+      <button data-c="#5dade2" style="background:#5dade2"></button>
+    </div>
+  </div>
+  <div class="row">
+    <span>大小：</span>
+    <input type="range" id="giftSize" min="0.7" max="1.4" step="0.05" value="1">
+  </div>
+  <button class="btn" id="giftSubmit">放到树下 🎄</button>
+</div>
+
+<div class="modal hidden" id="mWish">
+  <button class="close">×</button>
+  <h2>💌 写一句圣诞祝福</h2>
+  <input type="text" id="wishName" maxlength="20" placeholder="你的名字（选填）">
+  <input type="text" id="wishText" maxlength="60" placeholder="祝福会飘过每个人的屏幕…">
+  <div class="quick" id="wishQuick">
+    <button>圣诞快乐！🎄</button><button>阿东圣诞快乐！</button><button>明年一起过圣诞~</button><button>窗外那个是谁…😨</button><button>好暖和啊🔥</button>
+  </div>
+  <button class="btn" id="wishSubmit">送出祝福 ✨</button>
+</div>
+
+<div class="modal photo-view hidden" id="mPhotoView">
+  <button class="close">×</button>
+  <div class="pv-frame"><img id="pvImg" alt=""></div>
+  <div class="pv-info">
+    <div class="pv-name" id="pvName"></div>
+    <div class="pv-cap" id="pvCap"></div>
+    <div class="pv-time" id="pvTime"></div>
+  </div>
+  <div class="row center">
+    <button class="btn like" id="pvLike">❤️ <b id="pvLikes">0</b></button>
+    <button class="btn ghost admin-only" id="pvDel">删除</button>
+  </div>
+</div>
+
+<div class="modal gift-view hidden" id="mGiftView">
+  <button class="close">×</button>
+  <div class="gift-anim" id="gvAnim">
+    <div class="gbox"><div class="glid"></div><div class="gbody"></div></div>
+    <div class="gemoji" id="gvEmoji">🎁</div>
+  </div>
+  <div class="gv-to">给 <b id="gvTo"></b></div>
+  <div class="gv-msg" id="gvMsg"></div>
+  <div class="gv-from">—— 来自 <b id="gvFrom"></b></div>
+  <div class="gv-meta" id="gvMeta"></div>
+  <div class="row center"><button class="btn ghost admin-only" id="gvDel">删除</button></div>
+</div>
+
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div class="tabs">
+      <button class="on" data-tab="wishes">💌 祝福</button>
+      <button data-tab="photos">📷 照片</button>
+      <button data-tab="gifts">🎁 礼物</button>
+    </div>
+    <button class="close" id="drawerClose">×</button>
+  </div>
+  <div class="drawer-stats" id="stats"></div>
+  <div class="drawer-body">
+    <ul id="listWishes" class="list"></ul>
+    <div id="listPhotos" class="grid hidden"></div>
+    <ul id="listGifts" class="list hidden"></ul>
+  </div>
+</aside>
+
+<div id="toasts"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

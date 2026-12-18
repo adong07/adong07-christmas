@@ -1,1 +1,13 @@
-{"name":"adong-christmas-tree","version":"1.0.0","private":true,"scripts":{"start":"node server.js"},"engines":{"node":">=18"}}
+{
+  "name": "adong-christmas",
+  "version": "1.0.0",
+  "description": "阿东的圣诞屋 - 粒子圣诞树互动网站",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "license": "MIT"
+}
