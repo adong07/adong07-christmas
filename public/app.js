@@ -11,6 +11,10 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const isMobile = matchMedia('(max-width: 720px)').matches || /Mobi|Android|iPhone/i.test(navigator.userAgent);
 const lowEnd = isMobile && ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4);
 const CID = Math.random().toString(36).slice(2, 12);
+const AVATARS = ['🎄','⛄','🦌','🎅','🔔','🍪','⭐','🧦'];
+if (!localStorage.getItem('myAvatar')) localStorage.setItem('myAvatar', AVATARS[Math.floor(Math.random()*AVATARS.length)]);
+if (!localStorage.getItem('myName')) localStorage.setItem('myName', '访客' + Math.floor(1000 + Math.random()*9000));
+const myAvatar = () => localStorage.getItem('myAvatar') || '🎄';
 const sound = new Sound();
 const ADMIN = (() => {
   const k = new URLSearchParams(location.search).get('admin');
@@ -1211,7 +1215,7 @@ async function loadState() {
     s.photos.forEach((p) => addPhoto(p, false));
     s.gifts.forEach((g) => addGift(g, false));
     wishes = s.wishes; wishes.forEach((w) => seenWish.add(w.id));
-    Object.assign(stats, s.stats); $('#online').textContent = s.online || 1;
+    Object.assign(stats, s.stats); $('#online').textContent = s.online || 1; $('#heartTotal').textContent = s.stats.hearts || 0; renderPlayers(s.players || []); (s.chats || []).forEach((c) => chatBubble(c, false));
     renderLists(); renderStats();
   } catch (e) {
     console.warn(e); toast('连不上服务器，当前是离线模式（照片和礼物无法保存）', '', 5000);
@@ -1219,8 +1223,11 @@ async function loadState() {
 }
 function connectEvents() {
   if (!window.EventSource) return;
-  const es = new EventSource('/api/events');
-  es.addEventListener('online', (e) => { $('#online').textContent = JSON.parse(e.data).count; });
+  const es = new EventSource('/api/events?cid=' + CID + '&name=' + encodeURIComponent(myName()) + '&avatar=' + encodeURIComponent(myAvatar()));
+  es.addEventListener('online', (e) => { const d = JSON.parse(e.data); $('#online').textContent = d.count; renderPlayers(d.players || []); });
+  es.addEventListener('join', (e) => { const d = JSON.parse(e.data); if (d.cid !== CID) toast(`${d.avatar} ${d.name} 推门进来了，欢迎！`); });
+  es.addEventListener('leave', (e) => { const d = JSON.parse(e.data); if (d.cid !== CID) toast(`${d.avatar} ${d.name} 离开了小屋`, '', 2000); });
+  es.addEventListener('chat', (e) => { const c = JSON.parse(e.data); if (c.cid !== CID) chatBubble(c, false); });
   es.addEventListener('photo:add', (e) => { const p = JSON.parse(e.data); if (!photos.has(p.id)) { addPhoto(p, true); toast(`📷 ${p.name} 在树上挂了一张照片`); renderLists(); } });
   es.addEventListener('photo:remove', (e) => { removePhoto(JSON.parse(e.data).id); renderLists(); });
   es.addEventListener('photo:like', (e) => { const d = JSON.parse(e.data); const p = photos.get(d.id); if (p) { p.data.likes = d.likes; if (viewing.photo === d.id) $('#pvLikes').textContent = d.likes; } });
@@ -1231,7 +1238,8 @@ function connectEvents() {
   es.addEventListener('wish:remove', (e) => { const id = JSON.parse(e.data).id; wishes = wishes.filter((w) => w.id !== id); renderLists(); });
   es.addEventListener('react', (e) => {
     const d = JSON.parse(e.data); if (d.cid === CID) return;
-    if (d.kind === 'emoji') floatEmoji(d.emoji, d.x);
+    if (d.kind === 'heart') { floatEmoji('❤️', d.x); if (d.hearts != null) $('#heartTotal').textContent = d.hearts; }
+    else if (d.kind === 'emoji') floatEmoji(d.emoji, d.x);
     else if (d.kind === 'shake') { doShake(); }
     else if (d.kind === 'firework') doFirework();
     else if (d.kind === 'snowball') splat(d.x * innerWidth, d.y * innerHeight, false);
@@ -1400,6 +1408,37 @@ async function adminDelete(type, id) {
 // --- 其它按钮 ---
 $('#btnFirework').onclick = () => { doFirework(); react('firework'); };
 $('#btnSnowball').onclick = () => setAim(!aimMode);
+function renderPlayers(list) {
+  const ul = $('#playersList'); if (!ul) return; ul.innerHTML = '';
+  list.forEach((pl) => { const li = document.createElement('li'); li.textContent = `${pl.avatar} ${pl.name}${pl.cid === CID ? '（我）' : ''}`; ul.appendChild(li); });
+  if (!list.length) ul.innerHTML = '<li>暂时只有你一个人</li>';
+}
+$('#onlineBtn').onclick = () => $('#playersPanel').classList.toggle('hidden');
+function chatBubble(c, mine) {
+  const el = document.createElement('div'); el.className = 'chat-bubble' + (mine ? ' mine' : '');
+  const b = document.createElement('b'); b.textContent = `${c.avatar || '🎄'} ${c.name}`;
+  el.append(b, document.createTextNode(c.text));
+  const feed = $('#chatFeed'); feed.appendChild(el);
+  while (feed.children.length > 6) feed.firstChild.remove();
+  setTimeout(() => el.remove(), 9000);
+}
+$('#chatBar').onsubmit = async (e) => {
+  e.preventDefault();
+  const inp = $('#chatInput'), text = inp.value.trim(); if (!text) return;
+  inp.value = '';
+  chatBubble({ name: myName(), avatar: myAvatar(), text }, true);
+  try { await api('/api/chat', { text, name: myName(), avatar: myAvatar() }); } catch (err) { toast(err.message, '', 1800); }
+};
+let heartCombo = 0, heartTimer = null;
+$('#heartBtn').onclick = () => {
+  heartCombo++; clearTimeout(heartTimer);
+  $('#heartCombo').textContent = heartCombo > 1 ? 'x' + heartCombo : '';
+  $('#heartBtn').classList.remove('beat'); void $('#heartBtn').offsetWidth; $('#heartBtn').classList.add('beat');
+  floatEmoji('❤️', rand(0.75, 0.92)); if (soundOn.fx) sound.pop();
+  react('heart', '❤️', null, rand(0.75, 0.92), 0.5);
+  if (heartCombo >= 10) { for (let i = 0; i < 24; i++) setTimeout(() => floatEmoji('❤️', Math.random()), i * 60); toast('💖 爱心雨！全屋都看见啦'); heartCombo = 0; $('#heartCombo').textContent = ''; }
+  heartTimer = setTimeout(() => { heartCombo = 0; $('#heartCombo').textContent = ''; }, 2500);
+};
 $('#reactions').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; floatEmoji(b.textContent, rand(0.3, 0.7)); if (soundOn.fx) sound.pop(); react('emoji', b.textContent); };
 const soundOn = { music: true, fx: true };
 $('#btnMusic').onclick = () => { soundOn.music = !soundOn.music; sound.setMusic(soundOn.music); $('#btnMusic').classList.toggle('off', !soundOn.music); };

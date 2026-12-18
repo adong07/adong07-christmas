@@ -25,7 +25,7 @@
     <div class="brand">
       <h1>阿东的圣诞屋</h1>
       <div class="meta">
-        <span><i class="dot"></i>在线 <b id="online">1</b></span>
+        <button id="onlineBtn" class="online-btn"><i class="dot"></i>在线 <b id="online">1</b> 人 ▾</button><span>❤️ <b id="heartTotal">0</b></span>
         <span id="countdown"></span>
       </div>
     </div>
@@ -38,6 +38,10 @@
       <button class="icon-btn" id="btnFull" aria-label="全屏" title="全屏">⛶</button>
     </div>
   </header>
+  <div id="playersPanel" class="players-panel hidden"><h3>🎄 屋里的人</h3><ul id="playersList"></ul></div>
+  <div id="chatFeed"></div>
+  <form id="chatBar"><input id="chatInput" maxlength="80" placeholder="跟屋里的人说句话…" autocomplete="off"><button type="submit">发送</button></form>
+  <button id="heartBtn" aria-label="送爱心">❤️<small id="heartCombo"></small></button>
 
   <div class="hint" id="hint">拖动旋转视角 · 滚轮/双指缩放 · 点击照片、礼物、星星、圣诞树试试</div>
 

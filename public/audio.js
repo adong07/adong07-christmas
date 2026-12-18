@@ -14,12 +14,18 @@ const MELODY = [
 ];
 const BASS = ['C', 'C', 'C', 'C', 'F', 'C', 'D', 'G', 'C', 'C', 'C', 'C', 'F', 'C', 'G', 'C'];
 const BASS_F = { C: 65.41, D: 73.42, F: 87.31, G: 98.0 };
-const BEAT = 0.3;
+const BEAT = 0.32; // 铃儿响叮当纯音乐: 音乐盒主旋律+和声+和弦琶音+雪橇铃
 const SONG = (() => {
   const ev = []; let b = 0;
   for (const [n, beats] of MELODY) { ev.push({ b, k: 'm', f: N[n] * 2, d: beats }); b += beats; }
   for (let i = 0; i < 64; i += 2) ev.push({ b: i, k: 'b', f: BASS_F[BASS[Math.floor(i / 4)]] * 2 * (i % 4 === 0 ? 1 : 1.5) });
-  for (let i = 0; i < 64; i++) ev.push({ b: i, k: 'j' });
+  // 和弦琶音 (每小节根音上方三度/五度轮奏)
+  const CH = { C: [261.63, 329.63, 392], D: [293.66, 369.99, 440], F: [349.23, 440, 523.25], G: [392, 493.88, 587.33] };
+  for (let i = 0; i < 64; i++) ev.push({ b: i + 0.5, k: 'a', f: CH[BASS[Math.floor(i / 4)]][i % 3] * 2 });
+  // 主旋律下方三度和声
+  let hb = 0; for (const [n, beats] of MELODY) { ev.push({ b: hb, k: 'h', f: N[n] * 1.26, d: beats }); hb += beats; }
+  // 雪橇铃: 每拍叮当 + 弱拍碎铃
+  for (let i = 0; i < 64; i++) { ev.push({ b: i, k: 'j' }); ev.push({ b: i + 0.5, k: 'j2' }); }
   ev.sort((x, y) => x.b - y.b);
   return ev;
 })();
@@ -92,9 +98,12 @@ export class Sound {
       if (this.evIdx >= SONG.length) { this.evIdx = 0; this.songStart += SONG_LEN * BEAT; }
       const e = SONG[this.evIdx], t = this.songStart + e.b * BEAT;
       if (t > horizon) break;
-      if (e.k === 'm') this.bell(e.f, t, Math.min(1.4, e.d * BEAT * 2.2), 0.35, this.music);
-      else if (e.k === 'b') this.tone(e.f, t, BEAT * 1.8, 0.18, 'triangle', this.music);
-      else this.noiseBurst(t, 0.06, 0.05, 'highpass', 7000, this.music);
+      if (e.k === 'm') { this.bell(e.f, t, Math.min(1.6, e.d * BEAT * 2.4), 0.34, this.music); this.tone(e.f / 2, t, e.d * BEAT * 0.9, 0.07, 'triangle', this.music); }
+      else if (e.k === 'h') this.bell(e.f, t, Math.min(1.2, e.d * BEAT * 2), 0.10, this.music);
+      else if (e.k === 'a') this.bell(e.f, t, 0.7, 0.055, this.music);
+      else if (e.k === 'b') this.tone(e.f, t, BEAT * 1.8, 0.16, 'triangle', this.music);
+      else if (e.k === 'j') { this.noiseBurst(t, 0.07, 0.055, 'highpass', 7500, this.music); this.bell(6200, t, 0.18, 0.018, this.music); }
+      else this.noiseBurst(t, 0.04, 0.028, 'highpass', 8500, this.music);
       this.evIdx++;
     }
   }

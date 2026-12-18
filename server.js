@@ -28,7 +28,7 @@ const MAX_WISHES = 500;
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // ---------------- 数据存储 ----------------
-let db = { photos: [], gifts: [], wishes: [], stats: { visits: 0, santaSeen: 0 } };
+let db = { photos: [], gifts: [], wishes: [], stats: { visits: 0, santaSeen: 0, hearts: 0 } };
 try {
   if (fs.existsSync(DB_FILE)) db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
 } catch (e) { console.error('读取数据库失败, 使用空数据:', e.message); }
@@ -61,13 +61,14 @@ function limited(ip, key, ms) {
 setInterval(() => { const t = Date.now() - 3600e3; for (const [k, v] of buckets) if (v < t) buckets.delete(k); }, 600e3);
 
 // ---------------- 实时推送 (SSE) ----------------
-const clients = new Set();
+const clients = new Map(); // res -> {cid,name,avatar}
+const chats = []; // 内存态聊天, 重启清空
 function broadcast(type, data) {
   const msg = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const c of clients) { try { c.write(msg); } catch (e) {} }
+  for (const c of clients.keys()) { try { c.write(msg); } catch (e) {} }
 }
-function broadcastOnline() { broadcast('online', { count: clients.size }); }
-setInterval(() => { for (const c of clients) { try { c.write(': ping\n\n'); } catch (e) {} } }, 25000);
+function broadcastOnline() { broadcast('online', { count: clients.size, players: [...clients.values()] }); }
+setInterval(() => { for (const c of clients.keys()) { try { c.write(': ping\n\n'); } catch (e) {} } }, 25000);
 
 // ---------------- 工具 ----------------
 const MIME = {
@@ -129,9 +130,11 @@ async function api(req, res, url) {
       'Connection': 'keep-alive', 'X-Accel-Buffering': 'no'
     });
     res.write('retry: 3000\n\n');
-    clients.add(res);
+    const player = { cid: clean(url.searchParams.get('cid'), 20), name: clean(url.searchParams.get('name'), 20) || '神秘访客', avatar: ['🎄','⛄','🦌','🎅','🔔','🍪','⭐','🧦'].includes(url.searchParams.get('avatar')) ? url.searchParams.get('avatar') : '🎄' };
+    clients.set(res, player);
     broadcastOnline();
-    req.on('close', () => { clients.delete(res); broadcastOnline(); });
+    broadcast('join', player);
+    req.on('close', () => { clients.delete(res); broadcastOnline(); broadcast('leave', player); });
     return;
   }
 
@@ -139,7 +142,7 @@ async function api(req, res, url) {
     db.stats.visits++; save();
     return json(res, 200, {
       photos: db.photos, gifts: db.gifts, wishes: db.wishes.slice(-80),
-      stats: db.stats, online: clients.size
+      stats: db.stats, online: clients.size, players: [...clients.values()], chats: chats.slice(-50)
     });
   }
 
@@ -227,13 +230,26 @@ async function api(req, res, url) {
     return json(res, 200, w);
   }
 
+  if (p === '/api/chat' && m === 'POST') {
+    const wait = limited(ip, 'chat', 1200);
+    if (wait) return json(res, 429, { error: `说得太快啦, ${wait} 秒后再说` });
+    const b = await readBody(req);
+    const text = clean(b.text, 80);
+    if (!text) return json(res, 400, { error: '写点什么吧' });
+    const c = { id: uid(), cid: clean(b.cid, 20), name: clean(b.name, 20) || '路过的人', avatar: clean(b.avatar, 4) || '🎄', text, time: Date.now() };
+    chats.push(c); if (chats.length > 100) chats.splice(0, chats.length - 100);
+    broadcast('chat', c);
+    return json(res, 200, c);
+  }
+
   // 实时互动: 表情 / 摇树 / 烟花 (不存储, 只广播)
   if (p === '/api/react' && m === 'POST') {
     if (limited(ip, 'react', 400)) return json(res, 429, { error: 'slow' });
     const b = await readBody(req);
-    const kind = ['emoji', 'shake', 'firework', 'snowball'].includes(b.kind) ? b.kind : 'emoji';
+    const kind = ['emoji', 'shake', 'firework', 'snowball', 'heart'].includes(b.kind) ? b.kind : 'emoji';
     const emoji = ['❤️', '🎄', '⛄', '✨', '🔔', '🦌', '🍪', '😱'].includes(b.emoji) ? b.emoji : '❤️';
-    broadcast('react', { kind, emoji, cid: clean(b.cid, 20), x: Math.min(1, Math.max(0, Number(b.x) || 0.5)), y: Math.min(1, Math.max(0, Number(b.y) || 0.5)) });
+    if (kind === 'heart') { db.stats.hearts = (db.stats.hearts || 0) + 1; save(); }
+    broadcast('react', { kind, emoji, cid: clean(b.cid, 20), name: clean(b.name, 20), hearts: db.stats.hearts || 0, x: Math.min(1, Math.max(0, Number(b.x) || 0.5)), y: Math.min(1, Math.max(0, Number(b.y) || 0.5)) });
     return json(res, 200, { ok: true });
   }
 
