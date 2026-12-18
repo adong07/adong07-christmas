@@ -9,6 +9,7 @@ const TAU = Math.PI * 2;
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const isMobile = matchMedia('(max-width: 720px)').matches || /Mobi|Android|iPhone/i.test(navigator.userAgent);
+const lowEnd = isMobile && ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4);
 const CID = Math.random().toString(36).slice(2, 12);
 const sound = new Sound();
 const ADMIN = (() => {
@@ -23,7 +24,7 @@ const raw = (hex) => new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
 /* ---------------- 渲染器 ---------------- */
 const canvas = $('#scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isMobile, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, isMobile ? 1.5 : 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, lowEnd ? 1.25 : isMobile ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -509,7 +510,7 @@ const lightsMat = glowMat();
 const treeGroup = new THREE.Group(); scene.add(treeGroup);
 (function buildTree() {
   const leaves = new PB(), lights = new PB();
-  const NL = isMobile ? 9000 : 16000;
+  const NL = lowEnd ? 5500 : isMobile ? 9000 : 16000;
   for (let i = 0; i < NL; i++) {
     const t = (1 - Math.sqrt(Math.random())) * 0.985;
     const a = Math.random() * TAU, rs = surfR(t), q = Math.pow(Math.random(), 0.32), r = rs * q;
@@ -604,8 +605,8 @@ function updateSnow(pts, dt, t) {
   }
   pts.geometry.attributes.position.needsUpdate = true;
 }
-const snowOut = makeSnow(isMobile ? 900 : 1600, [-2, 12], [0, 11], [-7.6, -22], 0.08, 0.9); scene.add(snowOut);
-const snowIn = makeSnow(isMobile ? 800 : 1500, [-8.5, 8.5], [0, 8.3], [-6.5, 8.5], 0.06, 0.7); snowIn.visible = false; scene.add(snowIn);
+const snowOut = makeSnow(lowEnd ? 450 : isMobile ? 900 : 1600, [-2, 12], [0, 11], [-7.6, -22], 0.08, 0.9); scene.add(snowOut);
+const snowIn = makeSnow(lowEnd ? 400 : isMobile ? 800 : 1500, [-8.5, 8.5], [0, 8.3], [-6.5, 8.5], 0.06, 0.7); snowIn.visible = false; scene.add(snowIn);
 const dust = makeSnow(220, [-8.5, 8.5], [0, 8], [-6.5, 8.5], 0.035, 0.45); scene.add(dust);
 { const c = dust.geometry.attributes.color.array; for (let i = 0; i < 220; i++) { c[i * 3] = 1; c[i * 3 + 1] = 0.75; c[i * 3 + 2] = 0.4; dust.userData.vel[i] *= 0.08; } }
 
@@ -1289,3 +1290,12 @@ $('#enterBtn').disabled = true;
 
 // 调试接口: 控制台输入 adong.santa() 立即召唤圣诞老人
 window.adong = { santa: () => { S.next = 0; S.state = 'idle'; }, firework: doFirework, shake: doShake };
+
+// 手机键盘遮挡: visualViewport 同步弹窗高度
+if (window.visualViewport) {
+  const syncVV = () => document.documentElement.style.setProperty('--vvh', visualViewport.height + 'px');
+  visualViewport.addEventListener('resize', syncVV); syncVV();
+}
+document.addEventListener('focusin', (e) => {
+  if (/INPUT|TEXTAREA/.test(e.target.tagName)) setTimeout(() => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+});
