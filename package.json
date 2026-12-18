@@ -1,1 +1,1 @@
-{"name":"adong-christmas-world","version":"2.1.0","private":true,"engines":{"node":">=18"},"scripts":{"start":"node server.js"}}
+{"name": "adong-christmas", "private": true, "version": "3.0.0", "scripts": {"start": "node server.js"}, "engines": {"node": ">=18"}}
