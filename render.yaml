@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: adong-christmas-tree
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server.js
