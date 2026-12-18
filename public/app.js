@@ -1084,6 +1084,7 @@ canvas.addEventListener('pointerup', endPtr);
 canvas.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId));
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.tDist = clamp(cam.tDist * (1 + e.deltaY * 0.001), 3.5, 9); cam.last = performance.now(); }, { passive: false });
 function updateCamera(dt, t) {
+  if (typeof worldFollow !== 'undefined' && worldFollow && entered) { updateFollowCamera(dt); return; }
   const idle = performance.now() - cam.last > 25000;
   if (idle) cam.tTh += (Math.sin(t * 0.05) * 0.35 - cam.tTh) * dt * 0.2;
   const k = Math.min(1, dt * 4);
@@ -1127,6 +1128,7 @@ function hover(e) {
 }
 function click(e) {
   if (!entered) return;
+  if (typeof worldClick === 'function' && worldClick(e)) return;
   if (aimMode) { throwSnowball(e.clientX, e.clientY); return; }
   const h = pick(e); if (!h) return;
   if (h.type === 'photo') openPhotoView(h.id);
@@ -1269,7 +1271,7 @@ function danmaku(w, mine, ambient) {
 setInterval(() => { if (entered && wishes.length && !document.hidden) danmaku(wishes[Math.floor(Math.random() * wishes.length)], false, true); }, 5200);
 
 const mask = $('#mask');
-const modals = ['#mPhoto', '#mGift', '#mWish', '#mPhotoView', '#mGiftView'];
+const modals = ['#mPhoto', '#mGift', '#mWish', '#mPhotoView', '#mGiftView', '#mChar', '#mBag', '#mQuality'];
 const viewing = { photo: null, gift: null };
 function anyModalOpen() { return modals.some((m) => !$(m).classList.contains('hidden')); }
 function openModal(id) { closeModals(); $(id).classList.remove('hidden'); mask.classList.remove('hidden'); }
@@ -1528,12 +1530,584 @@ $('#enterBtn').onclick = () => {
   setTimeout(() => $('#cabinWrap').classList.add('zoom'), 700);
   setTimeout(() => {
     $('#intro').classList.add('leaving'); $('#ui').classList.remove('hidden'); entered = true;
+    if (typeof enterHouse === 'function') enterHouse(currentHouse);
     cam.th = 0.9; cam.ph = 0.55; cam.dist = 8.5; cam.tTh = 0; cam.tPh = 0.1; cam.last = performance.now();
     setTimeout(() => { $('#intro').style.display = 'none'; }, 1500);
     setTimeout(() => { $('#hint').style.opacity = 0; }, 9000);
     if (!wishes.length) setTimeout(() => danmaku({ name: '阿东', text: '欢迎来到我的圣诞屋！挂张照片、放份礼物吧 🎄' }, false), 2500);
   }, 2000);
 };
+
+
+/* =====================================================================
+ *  2.0 圣诞世界：人物 / 移动 / 玩具 / 小镇 / 圣诞老人发现机制
+ * ===================================================================== */
+const HOUSES = [
+  { id: 'main', icon: '🏠', name: '圣诞主屋', tint: 0xffffff, game: '摇圣诞树收集星光', act: '摇树收集 ⭐' },
+  { id: 'workshop', icon: '🧸', name: '玩具工坊', tint: 0xcfe0ff, game: '让玩具火车跑起来', act: '开火车 🚂' },
+  { id: 'dessert', icon: '🍰', name: '圣诞甜品屋', tint: 0xffd9e8, game: '给姜饼点上糖霜', act: '做姜饼 🍪' },
+  { id: 'snowman', icon: '⛄', name: '雪人小屋', tint: 0xd8f4ff, game: '堆一个大雪人', act: '堆雪人 ⛄' },
+  { id: 'cinema', icon: '🎬', name: '圣诞电影院', tint: 0xb8b8d8, game: '点亮大银幕', act: '放电影 🎬' },
+  { id: 'aurora', icon: '🌌', name: '极光观景屋', tint: 0xc8ffe0, game: '对着极光许愿', act: '许愿 🌟' },
+];
+let currentHouse = 'main';
+const houseScore = JSON.parse(localStorage.getItem('houseScore') || '{}');
+const townEl = $('#townHouses');
+HOUSES.forEach((h) => {
+  const b = document.createElement('button');
+  b.className = 'town-house' + (h.id === currentHouse ? ' on' : '');
+  b.innerHTML = `<b>${h.icon}</b>${h.name}`;
+  b.onclick = () => { currentHouse = h.id; townEl.querySelectorAll('.town-house').forEach((x) => x.classList.toggle('on', x === b)); sound.init?.(); sound.pop?.(); };
+  townEl.appendChild(b);
+});
+
+/* ---------- 人物 ---------- */
+const charCfg = Object.assign({ name: myName() || '阿东', gender: 'm', hair: '#2b1a12', coat: '#b3262b', pants: '#2c3e63', scarf: '#e8b64c', hat: 1, height: 1 },
+  JSON.parse(localStorage.getItem('adongChar') || '{}'));
+const player = new THREE.Group(); player.position.set(0, 0, 5.2); scene.add(player);
+let pParts = {};
+function matC(c, r = 0.85) { return std({ color: new THREE.Color(c), roughness: r }); }
+function buildPlayer() {
+  while (player.children.length) player.remove(player.children[0]);
+  const g = new THREE.Group(); player.add(g); pParts = { g };
+  const skin = matC('#f2c49b', 0.6), coat = matC(charCfg.coat, 0.9), pants = matC(charCfg.pants), hairM = matC(charCfg.hair, 0.95);
+  const sph = (r, m, x, y, z, parent = g) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 16), m); o.position.set(x, y, z); parent.add(o); return o; };
+  const cyl = (r1, r2, h, m, x, y, z, parent = g) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, 16), m); o.position.set(x, y, z); parent.add(o); return o; };
+  // 腿(枢轴在髋部)
+  [-0.14, 0.14].forEach((x, i) => {
+    const leg = new THREE.Group(); leg.position.set(x, 0.86, 0); g.add(leg);
+    cyl(0.11, 0.09, 0.72, pants, 0, -0.36, 0, leg);
+    const boot = box(0.17, 0.12, 0.3, matC('#3a2214'), 0, -0.8, 0.05, leg);
+    pParts[i ? 'legR' : 'legL'] = leg;
+  });
+  // 躯干:外套(女生裙摆)
+  cyl(0.3, charCfg.gender === 'f' ? 0.46 : 0.36, 0.78, coat, 0, 1.24, 0);
+  sph(0.3, coat, 0, 1.62, 0).scale.set(1, 0.55, 0.85);
+  box(0.1, 0.7, 0.04, matC('#f5ecd8'), 0, 1.26, 0.31);
+  [1.45, 1.25, 1.05].forEach((y) => sph(0.035, mGold, 0, y, 0.35));
+  // 手臂(枢轴在肩)
+  [-0.38, 0.38].forEach((x, i) => {
+    const arm = new THREE.Group(); arm.position.set(x, 1.56, 0); arm.rotation.z = (i ? -1 : 1) * 0.14; g.add(arm);
+    cyl(0.09, 0.075, 0.62, coat, 0, -0.3, 0, arm);
+    sph(0.085, matC('#b3262b'), 0, -0.66, 0, arm);
+    pParts[i ? 'armR' : 'armL'] = arm;
+  });
+  // 头/脸/头发
+  sph(0.27, skin, 0, 1.98, 0);
+  [-0.1, 0.1].forEach((x) => sph(0.032, matC('#1a1a1a', 0.3), x, 2.02, 0.25));
+  sph(0.045, matC('#e89a7a'), 0, 1.94, 0.27);
+  [-0.17, 0.17].forEach((x) => { const c = sph(0.06, matC('#f2a0a0'), x, 1.9, 0.2); c.scale.z = 0.4; });
+  const hair = sph(0.29, hairM, 0, 2.06, -0.04); hair.scale.set(1, 0.82, 1);
+  if (charCfg.gender === 'f') { const back = box(0.44, 0.62, 0.16, hairM, 0, 1.72, -0.24); back.rotation.x = 0.08; }
+  // 围巾
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.09, 12, 24), matC(charCfg.scarf, 1));
+  scarf.rotation.x = Math.PI / 2; scarf.position.y = 1.72; g.add(scarf);
+  box(0.16, 0.42, 0.05, matC(charCfg.scarf, 1), 0.14, 1.42, 0.3);
+  // 圣诞帽
+  if (charCfg.hat) {
+    const brim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.07, 12, 24), matC('#ffffff', 1));
+    brim.rotation.x = Math.PI / 2; brim.position.y = 2.2; g.add(brim);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.55, 20), matC('#c0392b', 0.95));
+    cone.position.set(0.06, 2.48, 0); cone.rotation.z = -0.28; g.add(cone);
+    sph(0.09, matC('#ffffff', 1), 0.22, 2.68, 0);
+  }
+  // 昵称牌
+  const nameTex = textTex(512, 128, (c2, w, h) => {
+    c2.fillStyle = 'rgba(30,14,8,.72)'; c2.beginPath(); c2.roundRect(56, 24, w - 112, 80, 40); c2.fill();
+    c2.strokeStyle = '#e8b64c'; c2.lineWidth = 4; c2.stroke();
+    c2.fillStyle = '#ffe9c9'; c2.font = 'bold 52px sans-serif'; c2.textAlign = 'center'; c2.fillText(charCfg.name || '访客', w / 2, 82);
+  });
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTex, transparent: true, depthWrite: false }));
+  tag.scale.set(1.5, 0.375, 1); tag.position.y = 2.95; g.add(tag);
+  const pShadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
+  pShadow.rotation.x = -Math.PI / 2; pShadow.position.y = 0.02; g.add(pShadow);
+  g.scale.setScalar(charCfg.height || 1);
+}
+buildPlayer();
+player.visible = false;
+
+/* ---------- 宠物小猫 ---------- */
+const pet = new THREE.Group(); scene.add(pet);
+(function buildPet() {
+  const fur = matC('#e8e0d0', 1), dark = matC('#8a6a4a', 1);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), fur); body.scale.set(1.25, 0.8, 0.85); body.position.y = 0.32; pet.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), fur); head.position.set(0.34, 0.48, 0); pet.add(head);
+  [-0.1, 0.1].forEach((z) => { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.14, 8), dark); ear.position.set(0.32, 0.66, z); pet.add(ear); });
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.5, 8), dark);
+  tail.position.set(-0.36, 0.5, 0); tail.rotation.z = 0.9; pet.add(tail); pet.userData.tail = tail;
+  const bell = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), mGold); bell.position.set(0.42, 0.34, 0); pet.add(bell);
+  pet.position.set(2.5, 0, 4);
+})();
+const petAI = { tx: 2.5, tz: 4, wait: 0 };
+pet.visible = false;
+
+/* ---------- 房屋布景(同场景切换) ---------- */
+const houseProps = {};
+function propGroup(id) { const g = new THREE.Group(); g.visible = false; scene.add(g); houseProps[id] = g; return g; }
+(function buildHouses() {
+  // 玩具工坊:工作台+火车轨道
+  const ws = propGroup('workshop');
+  box(4.6, 0.18, 1.4, mWood, -5.5, 1.05, 3.5, ws);
+  [[-7.5, 3], [-3.5, 3], [-7.5, 4], [-3.5, 4]].forEach(([x, z]) => box(0.16, 1, 0.16, mDarkWood, x, 0.5, z, ws));
+  const track = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.05, 8, 64), matC('#5a5a66', 0.4));
+  track.rotation.x = Math.PI / 2; track.position.set(4.5, 0.06, 4.5); ws.add(track);
+  const train = new THREE.Group(); train.position.set(4.5, 0, 4.5); ws.add(train); ws.userData.train = train;
+  box(0.9, 0.45, 0.5, matC('#c0392b'), 0, 0.38, 0, train);
+  box(0.4, 0.45, 0.48, matC('#2c3e63'), -0.28, 0.78, 0, train);
+  const chim = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.4, 12), matC('#222')); chim.position.set(0.32, 0.8, 0); train.add(chim);
+  [-0.3, 0.3].forEach((x) => [-0.27, 0.27].forEach((z) => { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 16), matC('#1a1a1a')); w.rotation.x = Math.PI / 2; w.position.set(x, 0.14, z); train.add(w); }));
+  // 甜品屋:柜台+大蛋糕
+  const ds = propGroup('dessert');
+  box(5, 1.15, 1.3, matC('#7a4a2a'), -4.5, 0.58, 4.2, ds);
+  box(5.2, 0.12, 1.5, matC('#f5e6d0'), -4.5, 1.2, 4.2, ds);
+  [[0.85, '#f7c8d8', 1.55], [0.62, '#fff3e0', 2.05], [0.4, '#c0392b', 2.5]].forEach(([r, c, y]) => {
+    const cake = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.5, 28), matC(c, 0.7)); cake.position.set(-4.5, y, 4.2); ds.add(cake);
+  });
+  for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; const ch = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), matC('#c0392b', 0.35)); ch.position.set(-4.5 + Math.cos(a) * 0.62, 1.86, 4.2 + Math.sin(a) * 0.62); ds.add(ch); }
+  // 雪人小屋
+  const sn = propGroup('snowman');
+  const snowM = matC('#f4f8ff', 1);
+  [[0.95, 0.8], [0.65, 2.05], [0.45, 3.0]].forEach(([r, y]) => { const s = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 18), snowM); s.position.set(5, y, 3.5); sn.add(s); });
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.55, 12), matC('#e67e22')); nose.rotation.x = Math.PI / 2; nose.position.set(5, 3.0, 4.05); sn.add(nose);
+  [-0.16, 0.16].forEach((x) => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), matC('#111')); e.position.set(5 + x, 3.18, 3.9); sn.add(e); });
+  const sc2 = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.13, 12, 24), matC('#c0392b', 1)); sc2.rotation.x = Math.PI / 2; sc2.position.set(5, 2.62, 3.5); sn.add(sc2);
+  sn.userData.snowman = sn.children[0];
+  // 电影院:大银幕+座椅
+  const ci = propGroup('cinema');
+  box(7.4, 3.9, 0.18, matC('#1a1a22'), 0, 3.4, -6.7, ci);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(6.9, 3.45),
+    new THREE.MeshBasicMaterial({ map: textTex(1024, 512, (c2, w, h) => {
+      const gr = c2.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0d1a3a'); gr.addColorStop(1, '#3a5a8a');
+      c2.fillStyle = gr; c2.fillRect(0, 0, w, h); c2.fillStyle = '#fff';
+      for (let i = 0; i < 160; i++) c2.fillRect(Math.random() * w, Math.random() * h * 0.7, 3, 3);
+      c2.fillStyle = '#eef3fb'; c2.beginPath(); c2.moveTo(0, h); c2.quadraticCurveTo(w / 2, h * 0.62, w, h); c2.fill();
+      c2.fillStyle = '#ffe9c9'; c2.font = 'bold 84px "STKaiti",serif'; c2.textAlign = 'center';
+      c2.fillText('阿东的圣诞电影', w / 2, h * 0.42);
+    }) }));
+  screen.position.set(0, 3.4, -6.58); ci.add(screen); ci.userData.screen = screen;
+  for (let r = 0; r < 2; r++) for (let i = 0; i < 5; i++) {
+    box(0.85, 0.55, 0.8, matC('#8e1620', 1), -2.6 + i * 1.3, 0.45, 2.2 + r * 1.7, ci);
+    box(0.85, 0.9, 0.22, matC('#7a1220', 1), -2.6 + i * 1.3, 0.95, 2.55 + r * 1.7, ci);
+  }
+  // 极光屋:极光幕
+  const au = propGroup('aurora');
+  const auroraTex = canvasTex(1024, 512, (c2, w, h) => {
+    c2.clearRect(0, 0, w, h);
+    for (let i = 0; i < 5; i++) {
+      const gr = c2.createLinearGradient(0, 0, 0, h);
+      gr.addColorStop(0, 'rgba(80,255,180,0)'); gr.addColorStop(0.4, `rgba(${60 + i * 30},255,${170 - i * 15},.5)`); gr.addColorStop(1, 'rgba(120,80,255,0)');
+      c2.fillStyle = gr; c2.beginPath(); c2.moveTo(0, h * 0.25 + i * 36);
+      for (let x = 0; x <= w; x += 32) c2.lineTo(x, h * 0.25 + i * 36 + Math.sin(x * 0.008 + i * 1.7) * 55);
+      c2.lineTo(w, h); c2.lineTo(0, h); c2.fill();
+    }
+  });
+  const aurora = new THREE.Mesh(new THREE.PlaneGeometry(26, 11),
+    new THREE.MeshBasicMaterial({ map: auroraTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  aurora.position.set(0, 8.5, -19); au.add(aurora); au.userData.aurora = aurora;
+})();
+function enterHouse(id) {
+  currentHouse = id;
+  const h = HOUSES.find((x) => x.id === id) || HOUSES[0];
+  Object.entries(houseProps).forEach(([k, g]) => { g.visible = k === id; });
+  mWall.color.setHex(h.tint);
+  $('#houseTitle').textContent = id === 'main' ? '阿东的圣诞世界' : h.name;
+  player.visible = true; pet.visible = true;
+  player.position.set(0, 0, 5.2); player.rotation.y = Math.PI;
+  worldFollow = true;
+  const panel = $('#housePanel');
+  panel.innerHTML = `${h.icon} <b>${h.name}</b> · ${h.game} · 得分 <b id="houseScore">${houseScore[id] || 0}</b><button id="houseAct">${h.act}</button>`;
+  panel.classList.remove('hidden');
+  $('#houseAct').onclick = () => houseGame(id);
+  toast(`${h.icon} 欢迎来到${h.name}！摇杆走动，靠近物品互动`, '', 3200);
+}
+function houseGame(id) {
+  houseScore[id] = (houseScore[id] || 0) + 1;
+  localStorage.setItem('houseScore', JSON.stringify(houseScore));
+  const el = $('#houseScore'); if (el) el.textContent = houseScore[id];
+  sound.pop?.();
+  if (id === 'main') { doShake(); burst(starWorld(), 140, 2.2, [[1, 0.85, 0.3], [1, 1, 1]], { grav: 1 }); }
+  else if (id === 'workshop') { houseProps.workshop.userData.spin = 6; toast('🚂 小火车出发啦！'); }
+  else if (id === 'dessert') { burst(new THREE.Vector3(-4.5, 2.8, 4.2), 90, 1.4, [[1, 0.6, 0.8], [1, 1, 1]], { grav: 1.2 }); toast('🍪 姜饼做好啦，香喷喷！'); }
+  else if (id === 'snowman') { const s = houseProps.snowman.userData.snowman; s.scale.multiplyScalar(1.04); toast('⛄ 雪人又长大了一点！'); }
+  else if (id === 'cinema') { doFirework(new THREE.Vector3(0, 5.5, -4)); toast('🎬 电影开始啦，安静观影~'); }
+  else if (id === 'aurora') { burst(new THREE.Vector3(rand(-3, 3), 6, -5), 160, 2, [[0.4, 1, 0.7], [0.6, 0.5, 1]], { grav: 0.5 }); toast('🌟 愿望送到极光里啦！'); }
+}
+$('#btnTown').onclick = () => backToTown();
+function backToTown() {
+  entered = false; worldFollow = false;
+  $('#ui').classList.add('hidden');
+  const intro = $('#intro');
+  intro.style.display = ''; intro.classList.remove('leaving');
+  $('#door').classList.remove('open'); $('#cabinWrap').classList.remove('zoom');
+  $('#enterBtn').disabled = false;
+}
+
+/* ---------- 移动 / 相机 ---------- */
+let worldFollow = false;
+const keys = {};
+addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; if (e.key === ' ') { e.preventDefault(); jump(); } if (e.key.toLowerCase() === 'e') doInteract(); });
+addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+const joyVec = { x: 0, y: 0 };
+(function joystick() {
+  const joy = $('#joy'), knob = $('#joyKnob'); let pid = null;
+  const set = (e) => {
+    const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2);
+    const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
+    joyVec.x = dx; joyVec.y = dy;
+    knob.style.transform = `translate(calc(-50% + ${dx * 32}px), calc(-50% + ${dy * 32}px))`;
+  };
+  joy.addEventListener('pointerdown', (e) => { pid = e.pointerId; joy.setPointerCapture(pid); set(e); e.stopPropagation(); });
+  joy.addEventListener('pointermove', (e) => { if (e.pointerId === pid) set(e); });
+  const end = (e) => { if (e.pointerId === pid) { pid = null; joyVec.x = joyVec.y = 0; knob.style.transform = 'translate(-50%,-50%)'; } };
+  joy.addEventListener('pointerup', end); joy.addEventListener('pointercancel', end);
+})();
+const P = { vy: 0, grounded: true, walkT: 0, sitT: 0, waveT: 0, yaw: Math.PI };
+function jump() { if (entered && P.grounded) { P.vy = 4.6; P.grounded = false; } }
+$('#btnJump').onclick = jump;
+$('#btnWave').onclick = () => { P.waveT = 1.6; toast('👋 你挥了挥手'); react('emoji', '👋'); };
+const colliders = [
+  { x: 0, z: 0, r: 2.35 }, { x: FIRE.x, z: -6.2, r: 2.1 }, { x: 7.55, z: 2.5, r: 1.9 },
+  { x: 8.55, z: -3.5, r: 1.6 }, { x: -7.85, z: -1.15, r: 0.55 },
+];
+function collide(pos) {
+  pos.x = clamp(pos.x, ROOM.x0 + 0.55, ROOM.x1 - 0.55);
+  pos.z = clamp(pos.z, ROOM.z0 + 0.55, ROOM.z1 - 0.55);
+  for (const c of colliders) {
+    const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), min = c.r + 0.32;
+    if (d < min && d > 0.001) { pos.x = c.x + dx / d * min; pos.z = c.z + dz / d * min; }
+  }
+}
+function updatePlayer(dt, t) {
+  if (!entered || !player.visible) return;
+  let ix = joyVec.x, iz = joyVec.y;
+  if (keys.w || keys.arrowup) iz -= 1; if (keys.s || keys.arrowdown) iz += 1;
+  if (keys.a || keys.arrowleft) ix -= 1; if (keys.d || keys.arrowright) ix += 1;
+  const mag = Math.min(1, Math.hypot(ix, iz));
+  const run = keys.shift ? 1.7 : 1;
+  const speed = 3.1 * run;
+  if (mag > 0.12 && P.sitT <= 0) {
+    // 相对相机方向移动
+    const sin = Math.sin(cam.th), cos = Math.cos(cam.th);
+    const mx = (ix * cos - iz * sin), mz = (-ix * sin - iz * cos);
+    const mm = Math.hypot(mx, mz) || 1;
+    player.position.x += mx / mm * speed * mag * dt;
+    player.position.z += mz / mm * speed * mag * dt;
+    const targetYaw = Math.atan2(mx / mm, mz / mm);
+    let dy = targetYaw - P.yaw;
+    while (dy > Math.PI) dy -= TAU; while (dy < -Math.PI) dy += TAU;
+    P.yaw += dy * Math.min(1, dt * 10);
+    P.walkT += dt * (run > 1 ? 13 : 9);
+  } else P.walkT *= Math.pow(0.001, dt);
+  collide(player.position);
+  // 跳跃重力
+  if (!P.grounded) {
+    player.position.y += P.vy * dt; P.vy -= 11 * dt;
+    if (player.position.y <= 0) { player.position.y = 0; P.grounded = true; P.vy = 0; }
+  }
+  player.rotation.y = P.yaw;
+  const sw = Math.sin(P.walkT) * Math.min(1, mag + 0.001) * 0.65;
+  const sitting = P.sitT > 0;
+  if (sitting) P.sitT -= dt;
+  pParts.legL.rotation.x = sitting ? -1.5 : sw;
+  pParts.legR.rotation.x = sitting ? -1.5 : -sw;
+  pParts.armL.rotation.x = sitting ? -0.4 : -sw * 0.8;
+  if (P.waveT > 0) { P.waveT -= dt; pParts.armR.rotation.z = -2.6 + Math.sin(t * 14) * 0.45; pParts.armR.rotation.x = 0; }
+  else { pParts.armR.rotation.z = -0.14; pParts.armR.rotation.x = sitting ? -0.4 : sw * 0.8; }
+  pParts.g.position.y = sitting ? -0.52 : Math.abs(Math.sin(P.walkT)) * 0.06 * mag;
+  pParts.g.rotation.x = sitting ? 0.12 : mag * 0.08;
+  // 宠物跟随闲逛
+  petAI.wait -= dt;
+  const pd = Math.hypot(player.position.x - pet.position.x, player.position.z - pet.position.z);
+  if (petAI.wait <= 0) {
+    if (pd > 5) { petAI.tx = player.position.x + rand(-1.6, 1.6); petAI.tz = player.position.z + rand(-1.6, 1.6); }
+    else { petAI.tx = clamp(pet.position.x + rand(-3, 3), -8, 8); petAI.tz = clamp(pet.position.z + rand(-3, 3), -6, 8); }
+    petAI.wait = rand(2.5, 5);
+  }
+  const pdx = petAI.tx - pet.position.x, pdz = petAI.tz - pet.position.z, pdist = Math.hypot(pdx, pdz);
+  if (pdist > 0.25) {
+    pet.position.x += pdx / pdist * 1.5 * dt; pet.position.z += pdz / pdist * 1.5 * dt;
+    pet.rotation.y = Math.atan2(pdx, pdz) - Math.PI / 2;
+    pet.position.y = Math.abs(Math.sin(t * 10)) * 0.05;
+  }
+  if (pet.userData.tail) pet.userData.tail.rotation.x = Math.sin(t * 6) * 0.4;
+  // 火车/极光动画
+  const ws = houseProps.workshop;
+  if (ws.visible && ws.userData.spin > 0) {
+    ws.userData.spin -= dt;
+    const tr = ws.userData.train, a = t * 1.4;
+    tr.position.set(4.5 + Math.cos(a) * 2.6, 0, 4.5 + Math.sin(a) * 2.6);
+    tr.rotation.y = -a;
+  }
+  const au = houseProps.aurora;
+  if (au.visible) au.userData.aurora.material.opacity = 0.75 + 0.25 * Math.sin(t * 0.7);
+  updateInteractPrompt();
+  updateSantaDiscovery(dt);
+}
+function updateFollowCamera(dt) {
+  const idle = performance.now() - cam.last > 25000;
+  if (idle) cam.tTh += (Math.sin(performance.now() * 0.00005) * 0.3 - cam.tTh) * dt * 0.2;
+  const k = Math.min(1, dt * 4);
+  cam.th += (cam.tTh - cam.th) * k; cam.ph += (cam.tPh - cam.ph) * k; cam.dist += (cam.tDist - cam.dist) * k;
+  const target = new THREE.Vector3(player.position.x, 1.7, player.position.z);
+  const cp = Math.cos(cam.ph);
+  camera.position.set(
+    target.x + Math.sin(cam.th) * cp * cam.dist,
+    target.y + Math.sin(cam.ph) * cam.dist,
+    target.z + Math.cos(cam.th) * cp * cam.dist);
+  camera.position.x = clamp(camera.position.x, ROOM.x0 + 0.4, ROOM.x1 - 0.4);
+  camera.position.z = clamp(camera.position.z, ROOM.z0 + 0.4, ROOM.z1 - 0.4);
+  camera.position.y = clamp(camera.position.y, 0.6, ROOM.h - 0.5);
+  camera.lookAt(target.x, target.y + 0.35, target.z);
+}
+
+/* ---------- 物品互动 ---------- */
+const interactables = [
+  { id: 'fire', label: '🔥 烤火', x: FIRE.x, z: -5.2, r: 2.6 },
+  { id: 'tree', label: '🎄 切换树灯', x: 0, z: 0, r: 3.4 },
+  { id: 'sofa', label: '🛋️ 坐下休息', x: 6.6, z: 2.5, r: 2.2 },
+  { id: 'window', label: '🪟 看窗外', x: WIN.cx, z: -5.6, r: 2.2 },
+  { id: 'door', label: '🚪 回圣诞小镇', x: 0, z: 8.2, r: 1.8 },
+  { id: 'pet', label: '🐱 摸摸小猫', x: 0, z: 0, r: 1.4, dyn: () => pet.position },
+];
+let nearInteract = null;
+function updateInteractPrompt() {
+  nearInteract = null;
+  for (const it of interactables) {
+    const p = it.dyn ? it.dyn() : it;
+    if (Math.hypot(player.position.x - p.x, player.position.z - p.z) < it.r) { nearInteract = it; break; }
+  }
+  const el = $('#interactPrompt');
+  if (nearInteract) { el.textContent = nearInteract.label + '（点互动 / 按 E）'; el.classList.remove('hidden'); }
+  else el.classList.add('hidden');
+}
+function doInteract() {
+  if (!entered || !nearInteract) return;
+  const id = nearInteract.id;
+  if (id === 'fire') { toast('🔥 壁炉边好暖和，脸都烤红啦'); burst(new THREE.Vector3(FIRE.x, 1.2, -5.8), 60, 1, [[1, 0.6, 0.2], [1, 0.85, 0.4]], { grav: -0.6 }); }
+  else if (id === 'tree') $('#btnLights').click();
+  else if (id === 'sofa') { player.position.set(7.1, 0, 2.5); P.yaw = -Math.PI / 2; P.sitT = 4; toast('🛋️ 坐下歇一会儿，听听炉火声'); }
+  else if (id === 'window') { toast('🪟 窗外雪好大……远处好像有人影'); S.next = Math.min(S.next, 4); }
+  else if (id === 'door') backToTown();
+  else if (id === 'pet') { toast('🐱 小猫蹭了蹭你的手，叮铃~'); sound.pop?.(); floatEmoji('💕', 0.5); }
+}
+$('#btnInteract').onclick = doInteract;
+function worldClick(e) {
+  // 点击玩具触发动画
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObjects(toyPickMeshes, false);
+  if (hits.length) {
+    const toy = hits[0].object.userData.toy;
+    selectedToy = toy; toy.anim = 1.2;
+    toast(`${toy.icon} ${toy.name} 动起来啦！背包里可旋转/放大/收回`);
+    sound.pop?.();
+    return true;
+  }
+  return false;
+}
+
+/* ---------- 圣诞老人发现机制 ---------- */
+let santaMeter = 0, santaCooldown = 0;
+function isHiding() {
+  const behindSofa = player.position.x > 6.2 && player.position.z > 0.6 && player.position.z < 4.4;
+  const behindCurtain = player.position.z < -5.4 && (player.position.x < 2.6 || player.position.x > 6.6);
+  return behindSofa || behindCurtain || P.sitT > 0;
+}
+function updateSantaDiscovery(dt) {
+  santaCooldown = Math.max(0, santaCooldown - dt);
+  const nearWindow = player.position.z < -4.2 && player.position.x > 2.2 && player.position.x < 7;
+  const staring = S.state === 'stare' || S.state === 'in';
+  if (staring && nearWindow && !isHiding() && santaCooldown <= 0 && currentHouse === 'main') {
+    santaMeter += dt;
+    $('#santaWarn').classList.remove('hidden');
+    if (santaMeter > 2.2) {
+      santaMeter = 0; santaCooldown = 90;
+      $('#santaWarn').classList.add('hidden');
+      toast('🎅 糟糕！圣诞老人发现你了！被送回小镇啦', 'scary', 4000);
+      sound.santaGone?.();
+      saveWorld();
+      setTimeout(backToTown, 900);
+    }
+  } else {
+    santaMeter = Math.max(0, santaMeter - dt * 1.5);
+    if (santaMeter <= 0) $('#santaWarn').classList.add('hidden');
+  }
+}
+function saveWorld() {
+  localStorage.setItem('adongChar', JSON.stringify(charCfg));
+  localStorage.setItem('adongToys', JSON.stringify(placedToys.map((t) => ({ kind: t.kind, x: t.group.position.x, z: t.group.position.z, ry: t.group.rotation.y, s: t.group.scale.x }))));
+}
+
+/* ---------- 玩具背包 ---------- */
+const TOYS = [
+  { kind: 'bear', icon: '🧸', name: '泰迪熊' }, { kind: 'snowman', icon: '⛄', name: '小雪人' },
+  { kind: 'train', icon: '🚂', name: '圣诞火车' }, { kind: 'deer', icon: '🦌', name: '小鹿玩偶' },
+  { kind: 'robot', icon: '🤖', name: '圣诞机器人' }, { kind: 'star', icon: '⭐', name: '发光星星' },
+  { kind: 'minitree', icon: '🎄', name: '小型圣诞树' }, { kind: 'gift', icon: '🎁', name: '礼物盒' },
+];
+const placedToys = [], toyPickMeshes = [];
+let selectedToy = null;
+function buildToy(kind) {
+  const g = new THREE.Group();
+  const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o; };
+  if (kind === 'bear') {
+    const fur = matC('#a9743f', 1);
+    add(new THREE.SphereGeometry(0.3, 18, 14), fur, 0, 0.34, 0).scale.set(1, 1.1, 0.9);
+    add(new THREE.SphereGeometry(0.22, 18, 14), fur, 0, 0.82, 0);
+    [-0.16, 0.16].forEach((x) => add(new THREE.SphereGeometry(0.09, 12, 10), fur, x, 1.0, 0));
+    add(new THREE.SphereGeometry(0.1, 12, 10), matC('#e8cfa8', 1), 0, 0.76, 0.18);
+    [-0.34, 0.34].forEach((x) => add(new THREE.SphereGeometry(0.11, 12, 10), fur, x, 0.45, 0.05));
+    const bow = add(new THREE.TorusGeometry(0.11, 0.045, 10, 20), matC('#c0392b', 1), 0, 0.62, 0.22); bow.rotation.x = 0.4;
+  } else if (kind === 'snowman') {
+    const sm = matC('#f4f8ff', 1);
+    add(new THREE.SphereGeometry(0.34, 20, 16), sm, 0, 0.32, 0);
+    add(new THREE.SphereGeometry(0.24, 20, 16), sm, 0, 0.82, 0);
+    const nose = add(new THREE.ConeGeometry(0.05, 0.3, 10), matC('#e67e22'), 0, 0.82, 0.32); nose.rotation.x = Math.PI / 2;
+    const sc3 = add(new THREE.TorusGeometry(0.22, 0.07, 10, 20), matC('#1e8449', 1), 0, 0.62, 0); sc3.rotation.x = Math.PI / 2;
+  } else if (kind === 'train') {
+    box(0.85, 0.42, 0.46, matC('#1e8449'), 0, 0.36, 0, g);
+    box(0.38, 0.42, 0.44, matC('#c0392b'), -0.26, 0.74, 0, g);
+    add(new THREE.CylinderGeometry(0.08, 0.11, 0.36, 12), matC('#222'), 0.3, 0.74, 0);
+    [-0.28, 0.28].forEach((x) => [-0.25, 0.25].forEach((z) => { const w = add(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 16), matC('#111'), x, 0.13, z); w.rotation.x = Math.PI / 2; }));
+  } else if (kind === 'deer') {
+    const fur = matC('#b07a45', 1);
+    add(new THREE.SphereGeometry(0.3, 18, 14), fur, 0, 0.5, 0).scale.set(1.25, 0.9, 0.85);
+    add(new THREE.SphereGeometry(0.2, 18, 14), fur, 0.42, 0.82, 0);
+    add(new THREE.SphereGeometry(0.06, 10, 8), matC('#c0392b', 0.4), 0.6, 0.78, 0);
+    [-0.12, 0.12].forEach((z) => { const ant = add(new THREE.CylinderGeometry(0.02, 0.03, 0.42, 8), matC('#7a5a34'), 0.36, 1.12, z); ant.rotation.z = -0.4; ant.rotation.x = z > 0 ? 0.4 : -0.4; });
+    [[-0.22, -0.14], [-0.22, 0.14], [0.22, -0.14], [0.22, 0.14]].forEach(([x, z]) => add(new THREE.CylinderGeometry(0.05, 0.045, 0.42, 10), fur, x, 0.21, z));
+  } else if (kind === 'robot') {
+    const metal = std({ color: 0xb8c4d4, roughness: 0.35, metalness: 0.75 });
+    box(0.52, 0.62, 0.4, metal, 0, 0.55, 0, g);
+    box(0.44, 0.38, 0.38, metal, 0, 1.08, 0, g);
+    [-0.11, 0.11].forEach((x) => add(new THREE.SphereGeometry(0.05, 12, 10), std({ color: 0x33ffcc, emissive: 0x11aa88, emissiveIntensity: 1.6 }), x, 1.12, 0.2));
+    add(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 8), metal, 0, 1.42, 0);
+    add(new THREE.SphereGeometry(0.06, 12, 10), matC('#c0392b', 0.4), 0, 1.6, 0);
+    [-0.36, 0.36].forEach((x) => box(0.14, 0.5, 0.16, metal, x, 0.58, 0, g));
+  } else if (kind === 'star') {
+    const shape = new THREE.Shape();
+    for (let i = 0; i < 10; i++) { const a = i / 10 * TAU - Math.PI / 2, r = i % 2 ? 0.2 : 0.46; const x = Math.cos(a) * r, y = Math.sin(a) * r; i ? shape.lineTo(x, y) : shape.moveTo(x, y); }
+    shape.closePath();
+    const starM = add(new THREE.ExtrudeGeometry(shape, { depth: 0.14, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03 }),
+      std({ color: 0xffd76a, emissive: 0xcc8800, emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.5 }), 0, 0.62, -0.07);
+    add(new THREE.CylinderGeometry(0.05, 0.07, 0.3, 10), mGold, 0, 0.15, 0);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd76a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.7 }));
+    gl.scale.set(1.6, 1.6, 1); gl.position.y = 0.62; g.add(gl);
+  } else if (kind === 'minitree') {
+    add(new THREE.CylinderGeometry(0.09, 0.12, 0.3, 12), matC('#5a3a1e'), 0, 0.15, 0);
+    [[0.55, 0.75, 0.62], [0.42, 0.65, 1.05], [0.28, 0.55, 1.42]].forEach(([r, h, y]) =>
+      add(new THREE.ConeGeometry(r, h, 20), matC('#1e6a34', 1), 0, y, 0));
+    for (let i = 0; i < 14; i++) {
+      const a = rand(0, TAU), y = rand(0.45, 1.55), r = 0.58 * (1 - (y - 0.4) / 1.5);
+      add(new THREE.SphereGeometry(0.045, 10, 8), std({ color: [0xff4444, 0xffd76a, 0x44aaff][i % 3], emissive: [0xaa1111, 0xaa7700, 0x1155aa][i % 3], emissiveIntensity: 1.2 }),
+        Math.cos(a) * r, y, Math.sin(a) * r);
+    }
+    add(new THREE.SphereGeometry(0.09, 12, 10), std({ color: 0xffd76a, emissive: 0xcc8800, emissiveIntensity: 1.4 }), 0, 1.78, 0);
+  } else {
+    box(0.62, 0.55, 0.62, matC('#8e44ad', 0.6), 0, 0.3, 0, g);
+    box(0.68, 0.14, 0.68, matC('#7d3c98', 0.6), 0, 0.64, 0, g);
+    box(0.14, 0.58, 0.64, mGold, 0, 0.31, 0, g);
+    box(0.64, 0.58, 0.14, mGold, 0, 0.31, 0, g);
+  }
+  return g;
+}
+function placeToy(kind, x, z, ry = 0, s = 1) {
+  const def = TOYS.find((t) => t.kind === kind);
+  const group = buildToy(kind);
+  group.position.set(clamp(x, -8.2, 8.2), 0, clamp(z, -6.2, 8.2));
+  group.rotation.y = ry; group.scale.setScalar(s);
+  scene.add(group);
+  const toy = { kind, icon: def.icon, name: def.name, group, anim: 0, baseY: 0 };
+  const pickMesh = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+  pickMesh.position.y = 0.6; pickMesh.userData.toy = toy; group.add(pickMesh);
+  toyPickMeshes.push(pickMesh); toy.pickMesh = pickMesh;
+  placedToys.push(toy); selectedToy = toy;
+  saveWorld();
+  return toy;
+}
+try { JSON.parse(localStorage.getItem('adongToys') || '[]').forEach((t) => placeToy(t.kind, t.x, t.z, t.ry, t.s)); } catch (e) {}
+function updateToys(dt, t) {
+  for (const toy of placedToys) {
+    if (toy.anim > 0) {
+      toy.anim -= dt;
+      toy.group.position.y = Math.abs(Math.sin(t * 10)) * 0.28;
+      toy.group.rotation.y += dt * 5;
+      if (toy.anim <= 0) toy.group.position.y = 0;
+    }
+  }
+}
+const toyGrid = $('#toyGrid');
+TOYS.forEach((t) => {
+  const b = document.createElement('button');
+  b.innerHTML = `<b>${t.icon}</b>${t.name}`;
+  b.onclick = () => {
+    const fx = player.position.x + Math.sin(P.yaw) * 1.3, fz = player.position.z + Math.cos(P.yaw) * 1.3;
+    placeToy(t.kind, fx, fz, P.yaw + Math.PI);
+    closeModals(); toast(`${t.icon} ${t.name} 放好啦，点它试试！`); sound.chime?.();
+  };
+  toyGrid.appendChild(b);
+});
+$('#btnBag').onclick = () => openModal('#mBag');
+$('#toyRotate').onclick = () => { if (selectedToy) { selectedToy.group.rotation.y += Math.PI / 4; saveWorld(); } else toast('先放一个玩具吧'); };
+$('#toyScale').onclick = () => { if (selectedToy) { const s = selectedToy.group.scale.x >= 1.6 ? 0.7 : selectedToy.group.scale.x * 1.25; selectedToy.group.scale.setScalar(s); saveWorld(); } else toast('先放一个玩具吧'); };
+$('#toyRecall').onclick = () => {
+  if (!selectedToy) return toast('先点选一个玩具');
+  scene.remove(selectedToy.group);
+  placedToys.splice(placedToys.indexOf(selectedToy), 1);
+  toyPickMeshes.splice(toyPickMeshes.indexOf(selectedToy.pickMesh), 1);
+  toast(`${selectedToy.icon} 收回背包啦`); selectedToy = null; saveWorld();
+};
+
+/* ---------- 人物定制 UI ---------- */
+const COLOR_SETS = {
+  charHair: ['#2b1a12', '#5a3a1e', '#c9a24a', '#b3262b', '#3a3a4a', '#e8e0d0'],
+  charCoat: ['#b3262b', '#1e6a34', '#2c3e63', '#8e44ad', '#e67e22', '#f2e6d0'],
+  charPants: ['#2c3e63', '#3a2214', '#1e6a34', '#5a5a66', '#8e1620'],
+  charScarf: ['#e8b64c', '#c0392b', '#1e8449', '#5dade2', '#f5f0e1'],
+};
+const charDraft = { ...charCfg };
+function colorPick(id, key) {
+  const el = document.getElementById(id);
+  COLOR_SETS[id].forEach((c) => {
+    const b = document.createElement('button');
+    b.style.background = c; b.dataset.c = c;
+    if (charDraft[key] === c) b.classList.add('on');
+    b.onclick = () => { charDraft[key] = c; el.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };
+    el.appendChild(b);
+  });
+}
+colorPick('charHair', 'hair'); colorPick('charCoat', 'coat'); colorPick('charPants', 'pants'); colorPick('charScarf', 'scarf');
+function segPick(id, key, parse = (v) => v) {
+  const el = document.getElementById(id);
+  el.querySelectorAll('button').forEach((b) => {
+    if (String(charDraft[key]) === b.dataset.v) b.classList.add('on');
+    b.onclick = () => { charDraft[key] = parse(b.dataset.v); el.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };
+  });
+}
+segPick('charGender', 'gender'); segPick('charHat', 'hat', Number);
+$('#btnChar').onclick = () => { $('#charName').value = charCfg.name; $('#charHeight').value = charCfg.height; openModal('#mChar'); };
+$('#charSave').onclick = () => {
+  Object.assign(charCfg, charDraft, { name: $('#charName').value.trim() || charCfg.name, height: Number($('#charHeight').value) });
+  saveName(charCfg.name); buildPlayer(); saveWorld(); closeModals();
+  toast(`✨ ${charCfg.name} 准备好啦！`);
+};
+
+/* ---------- 画质 ---------- */
+const QUALITY = { low: 1, med: 1.25, high: 1.75, ultra: 2 };
+let quality = localStorage.getItem('adongQuality') || (lowEnd ? 'low' : isMobile ? 'med' : 'high');
+function applyQuality(q) {
+  quality = q; localStorage.setItem('adongQuality', q);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[q]));
+  dust.visible = q !== 'low';
+  snowOut.visible = true;
+  document.querySelectorAll('#qualityGrid button').forEach((b) => b.classList.toggle('on', b.dataset.q === q));
+  resize();
+}
+$('#btnQuality').onclick = () => openModal('#mQuality');
+document.querySelectorAll('#qualityGrid button').forEach((b) => { b.onclick = () => { applyQuality(b.dataset.q); toast('✨ 画质：' + b.textContent.trim()); }; });
+applyQuality(quality);
+window.adongWorld = { enterHouse, backToTown, placeToy, player };
 
 /* =====================================================================
  *  主循环
@@ -1568,6 +2142,7 @@ function frame() {
   updateSnow(dust, dt, t);
   updateFireworks(dt, t);
   updateSanta(dt, t);
+  updatePlayer(dt, t); updateToys(dt, t);
   // 照片轻轻摆动
   for (const e of photos.values()) {
     e.swing += dt; e.pivot.rotation.z = Math.sin(e.swing * 1.3) * 0.06 + shake * Math.sin(t * 20 + e.swing) * 0.4;

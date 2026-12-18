@@ -341,3 +341,35 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .dock{box-shadow:0 10px 40px rgba(0,0,0,.5),0 0 24px rgba(255,170,60,.18)}
 .modal{border-image:linear-gradient(180deg,#e8b64c,#8e2316) 1}
 @media (max-width:640px){#chatFeed{bottom:196px}#chatBar{bottom:150px;width:min(300px,68vw)}#heartBtn{bottom:150px;width:54px;height:54px}.players-panel{top:86px}}
+
+/* ===== 2.0 圣诞世界 ===== */
+.town-houses{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(4vh + 118px);z-index:6;display:flex;gap:8px;max-width:96vw;overflow-x:auto;padding:6px;scrollbar-width:none}
+.town-houses::-webkit-scrollbar{display:none}
+.town-house{flex:0 0 auto;min-width:86px;padding:10px 8px;border-radius:16px;background:linear-gradient(160deg,rgba(70,32,16,.78),rgba(24,10,6,.82));border:1px solid rgba(255,207,138,.35);backdrop-filter:blur(8px);color:#ffe9c9;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.town-house b{display:block;font-size:22px;margin-bottom:2px}
+.town-house.on{border-color:#ffd98a;background:linear-gradient(160deg,rgba(150,40,24,.88),rgba(70,20,10,.9));box-shadow:0 0 22px rgba(255,150,60,.55)}
+#enterBtn{background:linear-gradient(180deg,rgba(255,190,110,.32),rgba(160,40,20,.72));border:1px solid rgba(255,220,160,.75);backdrop-filter:blur(8px);box-shadow:0 0 28px rgba(255,150,60,.55),inset 0 1px 0 rgba(255,255,255,.5)}
+#joy{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:196px;width:112px;height:112px;border-radius:50%;background:radial-gradient(circle,rgba(255,220,170,.14),rgba(30,14,8,.55));border:1.5px solid rgba(255,207,138,.45);backdrop-filter:blur(6px);z-index:14;touch-action:none}
+#joyKnob{position:absolute;left:50%;top:50%;width:48px;height:48px;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 35% 30%,#ffe2b0,#b84a2a);box-shadow:0 6px 18px rgba(0,0,0,.5);pointer-events:none}
+#actBtns{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:196px;z-index:14;display:flex;flex-direction:column;gap:10px}
+#actBtns button{width:58px;height:58px;border-radius:50%;font-size:22px;background:linear-gradient(160deg,rgba(90,42,20,.82),rgba(30,14,8,.85));border:1px solid rgba(255,207,138,.5);backdrop-filter:blur(6px);color:#ffe9c9}
+#actBtns small{display:block;font-size:10px}
+#interactPrompt{position:absolute;left:50%;bottom:330px;transform:translateX(-50%);z-index:14;padding:9px 18px;border-radius:999px;background:rgba(30,14,8,.82);border:1px solid rgba(255,217,138,.65);color:#ffe9c9;font-size:14px;box-shadow:0 0 20px rgba(255,160,60,.4);white-space:nowrap}
+#santaWarn{position:absolute;left:50%;top:18%;transform:translateX(-50%);z-index:30;padding:14px 22px;border-radius:18px;background:rgba(120,8,8,.88);border:2px solid #ff6b5e;color:#fff;font-size:19px;font-weight:700;box-shadow:0 0 40px rgba(255,30,30,.7);animation:pulseRed .7s infinite;text-align:center;max-width:92vw}
+#housePanel{position:absolute;left:50%;top:96px;transform:translateX(-50%);z-index:13;padding:10px 16px;border-radius:16px;background:rgba(38,20,12,.82);border:1px solid rgba(255,207,138,.4);backdrop-filter:blur(8px);color:#ffe9c9;font-size:14px;text-align:center;max-width:92vw}
+#housePanel button{margin-left:10px;padding:7px 14px;border-radius:999px;background:linear-gradient(180deg,#d9533a,#9b2a1a);font-weight:600}
+.toy-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}
+.toy-grid button{padding:14px 4px;border-radius:16px;background:rgba(255,220,170,.1);border:1px solid rgba(255,207,138,.3);font-size:13px;color:#ffe9c9}
+.toy-grid button b{display:block;font-size:30px;margin-bottom:4px}
+.bag-tip{opacity:.85;font-size:13px;margin-top:6px}
+.quality-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.quality-grid button{padding:16px;border-radius:16px;background:rgba(255,220,170,.1);border:1px solid rgba(255,207,138,.3);font-size:17px;color:#ffe9c9}
+.quality-grid button.on{border-color:#ffd98a;background:rgba(180,60,30,.5)}
+.quality-grid small{display:block;font-size:12px;opacity:.8;margin-top:3px}
+@media (max-width:640px){#joy{bottom:238px;width:104px;height:104px}#actBtns{bottom:238px}#interactPrompt{bottom:368px}.town-houses{bottom:calc(max(22px,env(safe-area-inset-bottom)) + 104px)}}
+@media (max-height:500px) and (orientation:landscape){#joy{bottom:120px}#actBtns{bottom:120px;flex-direction:row}.town-houses{display:none}}
+/* 入口木屋细节增强 */
+.cabin .wall{background:repeating-linear-gradient(180deg,#6b3a1e 0 26px,#59300f 26px 30px,#7a4526 30px 54px);box-shadow:inset 0 0 60px rgba(0,0,0,.55),0 18px 40px rgba(0,0,0,.5)}
+.cabin .roof{filter:drop-shadow(0 10px 14px rgba(0,0,0,.55))}
+.cabin .win{box-shadow:0 0 34px rgba(255,180,80,.85),inset 0 0 18px rgba(255,220,150,.9)}
+.ground{background:radial-gradient(ellipse at 50% 0%,#dfe9fb,#9db1d8 55%,#5a6d9e)}

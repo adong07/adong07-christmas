@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>阿东的圣诞屋 🎄</title>
+<title>阿东的圣诞世界 🎄</title>
 <meta name="theme-color" content="#120806">
 <meta name="description" content="阿东的圣诞屋 —— 推门进来，把你的照片挂在粒子圣诞树上，在树下放一份礼物。">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
@@ -23,7 +23,7 @@
 <div id="ui" class="hidden">
   <header class="topbar">
     <div class="brand">
-      <h1>阿东的圣诞屋</h1>
+      <h1 id="houseTitle">阿东的圣诞世界</h1>
       <div class="meta">
         <button id="onlineBtn" class="online-btn"><i class="dot"></i>在线 <b id="online">1</b> 人 ▾</button><span>❤️ <b id="heartTotal">0</b></span>
         <span id="countdown"></span>
@@ -35,6 +35,10 @@
       <button class="icon-btn" id="btnLights" aria-label="切换灯光" title="切换灯光">💡</button>
       <button class="icon-btn" id="btnSnow" aria-label="室内魔法雪" title="室内魔法雪">❄️</button>
       <button class="icon-btn" id="btnBook" aria-label="留言簿" title="留言簿">📜</button>
+      <button class="icon-btn" id="btnChar" aria-label="人物" title="人物">🧑</button>
+      <button class="icon-btn" id="btnBag" aria-label="玩具背包" title="玩具背包">🎒</button>
+      <button class="icon-btn" id="btnTown" aria-label="回小镇" title="回小镇">🏘️</button>
+      <button class="icon-btn" id="btnQuality" aria-label="画质" title="画质">✨</button>
       <button class="icon-btn" id="btnFull" aria-label="全屏" title="全屏">⛶</button>
     </div>
   </header>
@@ -43,7 +47,16 @@
   <form id="chatBar"><input id="chatInput" maxlength="80" placeholder="跟屋里的人说句话…" autocomplete="off"><button type="submit">发送</button></form>
   <button id="heartBtn" aria-label="送爱心">❤️<small id="heartCombo"></small></button>
 
-  <div class="hint" id="hint">拖动旋转视角 · 滚轮/双指缩放 · 点击照片、礼物、星星、圣诞树试试</div>
+  <div class="hint" id="hint">摇杆/WASD 走动 · 拖动转视角 · 靠近物品点「互动」</div>
+  <div id="interactPrompt" class="hidden"></div>
+  <div id="santaWarn" class="hidden">🎅 糟糕！圣诞老人发现你了！快躲到沙发后面！</div>
+  <div id="housePanel" class="hidden"></div>
+  <div id="joy"><div id="joyKnob"></div></div>
+  <div id="actBtns">
+    <button id="btnInteract" aria-label="互动">✋<small>互动</small></button>
+    <button id="btnJump" aria-label="跳跃">⬆️<small>跳</small></button>
+    <button id="btnWave" aria-label="挥手">👋<small>挥手</small></button>
+  </div>
 
   <nav class="dock">
     <button class="dock-btn primary" id="btnPhoto"><span>📷</span>挂照片</button>
@@ -82,13 +95,14 @@
           <div class="door-inside"></div>
         </div>
       </div>
-      <div class="signboard">阿东的圣诞屋</div>
+      <div class="signboard">阿东的圣诞世界</div>
     </div>
   </div>
   <div class="ground"></div>
+  <div class="town-houses" id="townHouses"></div>
   <div class="intro-text">
-    <p class="intro-sub">外面好冷，进来暖和一下吧</p>
-    <button id="enterBtn">推门进去 🚪</button>
+    <p class="intro-sub">外面好冷，进来暖和一下吧。</p>
+    <button id="enterBtn">推门进入 🚪</button>
     <p class="intro-loading" id="introLoading">炉火正在点燃…</p>
   </div>
 </div>
@@ -195,6 +209,43 @@
   <div class="gv-from">—— 来自 <b id="gvFrom"></b></div>
   <div class="gv-meta" id="gvMeta"></div>
   <div class="row center"><button class="btn ghost admin-only" id="gvDel">删除</button></div>
+</div>
+
+<div class="modal hidden" id="mChar">
+  <button class="close">×</button>
+  <h2>🧑 创建你的角色</h2>
+  <input type="text" id="charName" maxlength="12" placeholder="角色昵称">
+  <div class="row"><span>性别：</span><div class="pick" id="charGender"><button data-v="m">👦 男生</button><button data-v="f">👧 女生</button></div></div>
+  <div class="row"><span>发色：</span><div class="pick colors" id="charHair"></div></div>
+  <div class="row"><span>外套：</span><div class="pick colors" id="charCoat"></div></div>
+  <div class="row"><span>裤子：</span><div class="pick colors" id="charPants"></div></div>
+  <div class="row"><span>围巾：</span><div class="pick colors" id="charScarf"></div></div>
+  <div class="row"><span>圣诞帽：</span><div class="pick" id="charHat"><button data-v="1">🎅 戴上</button><button data-v="0">不戴</button></div></div>
+  <div class="row"><span>身高：</span><input type="range" id="charHeight" min="0.85" max="1.15" step="0.01" value="1"></div>
+  <button class="btn" id="charSave">保存角色 ✨</button>
+</div>
+
+<div class="modal hidden" id="mBag">
+  <button class="close">×</button>
+  <h2>🎒 玩具背包</h2>
+  <p class="bag-tip">点玩具放到你面前；点房间里的玩具可以让它动起来，再用下面按钮调整。</p>
+  <div class="toy-grid" id="toyGrid"></div>
+  <div class="row center toy-tools">
+    <button class="btn ghost" id="toyRotate">🔄 旋转</button>
+    <button class="btn ghost" id="toyScale">🔍 放大</button>
+    <button class="btn ghost" id="toyRecall">🎒 收回</button>
+  </div>
+</div>
+
+<div class="modal hidden" id="mQuality">
+  <button class="close">×</button>
+  <h2>✨ 画质设置</h2>
+  <div class="quality-grid" id="qualityGrid">
+    <button data-q="low">低<small>最流畅</small></button>
+    <button data-q="med">中<small>均衡</small></button>
+    <button data-q="high">高<small>细腻</small></button>
+    <button data-q="ultra">极高<small>电脑推荐</small></button>
+  </div>
 </div>
 
 <aside class="drawer" id="drawer">
